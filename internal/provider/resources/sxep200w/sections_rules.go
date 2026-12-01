@@ -1083,7 +1083,6 @@ func packetFilteringPriorKeys(d *schema.ResourceData) map[string]bool {
 	return keys
 }
 
-// packetFilteringExisting resolves every desired priority without writing.
 func packetFilteringExisting(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) (map[string]*synclayer.AccessControlRule, error) {
 	desired := mapsOf(d.Get("packet_filtering"))
 	if _, err := collectKeys(desired, packetFilterKeyOf, "packet_filtering"); err != nil {
