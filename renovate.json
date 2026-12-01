@@ -1,0 +1,22 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "separateMajorMinor": false,
+  "packageRules": [
+    {
+      "matchManagers": ["gomod"],
+      "groupName": "go",
+      "groupSlug": "go"
+    },
+    {
+      "matchManagers": ["nix"],
+      "groupName": "nix",
+      "groupSlug": "nix"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions",
+      "groupSlug": "github-actions"
+    }
+  ]
+}
