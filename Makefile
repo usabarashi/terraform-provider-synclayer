@@ -1,5 +1,5 @@
 BINARY  := terraform-provider-synclayer
-VERSION ?= 0.1.0
+VERSION ?= 0.2.0
 GOOS    ?= $(shell go env GOOS)
 GOARCH  ?= $(shell go env GOARCH)
 PLATFORM := $(GOOS)_$(GOARCH)
@@ -9,7 +9,7 @@ PLATFORM := $(GOOS)_$(GOARCH)
 default: build
 
 build:
-	go build -o $(BINARY) .
+	go build -o $(BINARY) ./cmd/provider
 
 install: build
 	mkdir -p "$$HOME/.terraform.d/plugins/registry.terraform.io/usabarashi/synclayer/$(VERSION)/$(PLATFORM)"

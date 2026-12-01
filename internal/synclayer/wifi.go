@@ -8,7 +8,6 @@ import (
 )
 
 // WifiSecurityPersonal is the personal (PSK / SAE) security configuration of an
-// SSID.
 type WifiSecurityPersonal struct {
 	Password   string `json:"password"`
 	Encryption string `json:"encryption,omitempty"`
@@ -23,21 +22,17 @@ type WifiSecurityPersonal struct {
 	PasswordRecovered bool   `json:"-"`
 }
 
-// WifiSecurity is the security block of an SSID.
 type WifiSecurity struct {
 	Type     string                `json:"type"`
 	Personal *WifiSecurityPersonal `json:"personal,omitempty"`
 	MFP      string                `json:"mfp,omitempty"`
 }
 
-// WifiNumClient reports the client limit of an SSID.
 type WifiNumClient struct {
 	Max int `json:"max,omitempty"`
 	Set int `json:"set"`
 }
 
-// WifiSSID is the detailed configuration of a single SSID on a band.
-//
 // Fields reported by the device but not managed by Terraform (for example
 // macAddress) are carried through so that a read-modify-write round trip does
 // not drop them.
@@ -58,17 +53,14 @@ type WifiSSID struct {
 	Security      WifiSecurity  `json:"security"`
 }
 
-// WifiRadioChannel is the basic.channel block of a radio.
 type WifiRadioChannel struct {
 	Set string `json:"set"`
 }
 
-// WifiRadioBandwidth is the basic.bandwidth block of a radio.
 type WifiRadioBandwidth struct {
 	Set string `json:"set"`
 }
 
-// WifiRadioBasic is the basic block of a radio.
 type WifiRadioBasic struct {
 	WirelessMode string             `json:"wirelessMode"`
 	Channel      WifiRadioChannel   `json:"channel"`
@@ -107,8 +99,7 @@ func (c *Client) ListWifiSSIDs(ctx context.Context, band int) ([]WifiSSID, error
 	return ssids, nil
 }
 
-// GetWifiSSID returns the detailed configuration of one SSID. It returns
-// (nil, nil) when the index does not exist.
+// It returns (nil, nil) when the index does not exist.
 func (c *Client) GetWifiSSID(ctx context.Context, band, index int) (*WifiSSID, error) {
 	var ssid WifiSSID
 	token, err := c.requestWithToken(ctx, http.MethodGet, fmt.Sprintf("/wifi/%d/ssid/%d", band, index), nil, &ssid)
@@ -144,8 +135,6 @@ func recoverWifiPassword(token string, ssid *WifiSSID) {
 	p.PasswordRecovered = true
 }
 
-// UpdateWifiSSID writes an SSID configuration.
-//
 // The device stores the PSK as an envelope keyed with the session token (the
 // same scheme as DDNS) and keeps the envelope it is given. An explicit password
 // is encoded with the token in use; otherwise the password recovered by
@@ -198,7 +187,6 @@ func (c *Client) UpdateWifiSSID(ctx context.Context, band, index int, ssid WifiS
 	return c.requestWithBody(ctx, http.MethodPut, path, build, nil)
 }
 
-// GetWifiRadio returns a band's radio configuration.
 func (c *Client) GetWifiRadio(ctx context.Context, band int) (*WifiRadio, error) {
 	var radio WifiRadio
 	if err := c.request(ctx, http.MethodGet, fmt.Sprintf("/wifi/%d/radio", band), nil, &radio); err != nil {
@@ -207,7 +195,6 @@ func (c *Client) GetWifiRadio(ctx context.Context, band int) (*WifiRadio, error)
 	return &radio, nil
 }
 
-// UpdateWifiRadio writes a band's radio configuration.
 func (c *Client) UpdateWifiRadio(ctx context.Context, band int, radio WifiRadio) error {
 	return c.request(ctx, http.MethodPut, fmt.Sprintf("/wifi/%d/radio", band), radio, nil)
 }
@@ -232,14 +219,12 @@ type wifiAccessControlRuleCreate struct {
 	MacAddress string `json:"macAddress"`
 }
 
-// WifiAccessControl is the MAC access control list of one SSID.
 type WifiAccessControl struct {
 	Active bool                    `json:"active"`
 	Allow  bool                    `json:"allow"`
 	Rules  []WifiAccessControlRule `json:"rules"`
 }
 
-// GetWifiAccessControl returns the MAC access control configuration of one SSID.
 // It returns (nil, nil) when the SSID index does not exist.
 func (c *Client) GetWifiAccessControl(ctx context.Context, band, index int) (*WifiAccessControl, error) {
 	var ac WifiAccessControl
@@ -252,9 +237,6 @@ func (c *Client) GetWifiAccessControl(ctx context.Context, band, index int) (*Wi
 	return &ac, nil
 }
 
-// UpdateWifiAccessControl writes the MAC access control configuration of one
-// SSID.
-//
 // Every rule in Rules must carry the id the device gave it. Verified on
 // VER-01.06.05-EA: a write that replays the rules with their ids keeps the list
 // unchanged, but a write whose rules have no id does not replace the list
@@ -272,8 +254,6 @@ func (c *Client) CreateWifiAccessControlRule(ctx context.Context, band, index in
 	return c.request(ctx, http.MethodPost, fmt.Sprintf("/wifi/%d/ssid/%d/accessControl", band, index), body, nil)
 }
 
-// DeleteWifiAccessControlRule removes one rule from an SSID's access control
-// list, identified by the id the device assigned it.
 func (c *Client) DeleteWifiAccessControlRule(ctx context.Context, band, index, ruleID int) error {
 	return c.request(ctx, http.MethodDelete, fmt.Sprintf("/wifi/%d/ssid/%d/accessControl/%d", band, index, ruleID), nil, nil)
 }
@@ -289,7 +269,6 @@ type WifiWPS struct {
 	Status string `json:"status,omitempty"`
 }
 
-// GetWifiWPS returns the device-wide WPS configuration.
 func (c *Client) GetWifiWPS(ctx context.Context) (*WifiWPS, error) {
 	var wps WifiWPS
 	if err := c.request(ctx, http.MethodGet, "/wifi/wps", nil, &wps); err != nil {
@@ -298,8 +277,6 @@ func (c *Client) GetWifiWPS(ctx context.Context) (*WifiWPS, error) {
 	return &wps, nil
 }
 
-// UpdateWifiWPS enables or disables the device-wide WPS.
-//
 // Only the active flag is writable. Verified on VER-01.06.05-EA: a PUT carrying
 // only "active" is accepted and leaves the device's PIN untouched, so the PIN
 // (and the runtime pairing status) is never part of a write.
@@ -318,7 +295,6 @@ type WifiMeshMode struct {
 	SupportBhStaBand []string `json:"supportBhStaBand,omitempty"`
 }
 
-// GetWifiMeshMode returns the device-wide mesh configuration.
 func (c *Client) GetWifiMeshMode(ctx context.Context) (*WifiMeshMode, error) {
 	var mesh WifiMeshMode
 	if err := c.request(ctx, http.MethodGet, "/wifi/meshmode", nil, &mesh); err != nil {
@@ -327,8 +303,6 @@ func (c *Client) GetWifiMeshMode(ctx context.Context) (*WifiMeshMode, error) {
 	return &mesh, nil
 }
 
-// UpdateWifiMeshMode writes the device-wide mesh configuration.
-//
 // Only mode and bhBand are writable. Verified on VER-01.06.05-EA: a PUT
 // carrying only those two is accepted (200) and the reported configuration is
 // unchanged; the device's supporting-band lists are read-only and are never

@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -47,20 +48,19 @@ type advancedFake struct {
 	triggers []synclayer.PortTriggeringRule
 	nextTrig int
 
-	// acInterleave makes another writer take a packet filter priority right
-	// after the first read, and triggerDecoy makes a second port triggering
-	// rule appear between the reads that identify a created one.
-	acInterleave bool
-	acGets       int
-	triggerDecoy bool
-
-	// acFailPost makes the packet filter write fail. For port triggering,
-	// triggerFailAfterCreate makes the read that follows a create fail (once),
-	// and triggerHideCreated makes those reads leave the created rule out.
-	acFailPost             bool
-	triggerFailAfterCreate bool
-	triggerListFails       int
-	triggerHideCreated     bool
+	// triggerDecoy makes a second port triggering rule appear between the
+	// reads that identify a created one. triggerFailAfterCreate makes the read
+	// that follows a create fail once; triggerHideCreated makes those reads
+	// leave the created rule out.
+	failAccessControlCreate     bool
+	injectAccessControlConflict bool
+	failPortTriggeringCreate    bool
+	acGets                      int
+	acConflictAt                int
+	triggerDecoy                bool
+	triggerFailAfterCreate      bool
+	triggerListFails            int
+	triggerHideCreated          bool
 
 	// eco and date are the device's management settings. The device answers an
 	// eco write asynchronously, so ecoPending holds a change that only becomes
@@ -71,7 +71,6 @@ type advancedFake struct {
 	ecoNeverApplies bool
 	date            synclayer.DateTime
 
-	// events records the writes the fake accepted, in order.
 	events []string
 }
 
@@ -341,19 +340,17 @@ func (f *advancedFake) handler() http.Handler {
 			http.Error(w, "unsupported filter", http.StatusBadRequest)
 			return
 		}
+		f.acGets++
+		if f.acConflictAt > 0 && f.acGets == f.acConflictAt {
+			f.acRules[family] = append(f.acRules[family], synclayer.AccessControlRule{
+				Index: 20, Active: true, Description: "someone else", FilterType: "deny", Protocol: "tcp",
+			})
+			f.acConflictAt = 0
+		}
 		rules := f.acRules[family]
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			family: map[string]any{"active": true, "maxRules": 32, "rules": rules},
 		})
-
-		f.acGets++
-		if f.acInterleave && f.acGets == 1 {
-			// Another writer takes priority 20 between the checks the provider
-			// makes before writing.
-			f.acRules[family] = append(f.acRules[family], synclayer.AccessControlRule{
-				Index: 20, Active: true, Description: "someone else", FilterType: "deny", Protocol: "tcp",
-			})
-		}
 	})
 	mux.HandleFunc("/api/v1/security/accessControl/", func(w http.ResponseWriter, r *http.Request) {
 		if !f.auth(w, r) {
@@ -382,10 +379,6 @@ func (f *advancedFake) handler() http.Handler {
 
 		switch {
 		case len(parts) == 1 && r.Method == http.MethodPost:
-			if f.acFailPost {
-				http.Error(w, `{"error":{"code":500,"type":"internal_error","message":"simulated failure"}}`, http.StatusInternalServerError)
-				return
-			}
 			var rule synclayer.AccessControlRule
 			if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -397,7 +390,17 @@ func (f *advancedFake) handler() http.Handler {
 				_ = json.NewEncoder(w).Encode(map[string]any{})
 				return
 			}
+			if f.injectAccessControlConflict {
+				rule.Description = "someone else"
+			}
 			drop(rule.Index)
+			if f.injectAccessControlConflict {
+				f.acRules[family] = append(f.acRules[family], rule)
+			}
+			if f.failAccessControlCreate {
+				http.Error(w, `{"error":{"code":500,"type":"internal_error","message":"simulated access control failure"}}`, http.StatusInternalServerError)
+				return
+			}
 			f.acRules[family] = append(f.acRules[family], rule)
 			f.events = append(f.events, "access_control_create")
 			_ = json.NewEncoder(w).Encode(map[string]any{})
@@ -455,6 +458,10 @@ func (f *advancedFake) handler() http.Handler {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"rules": rules, "active": true, "maxRules": 10})
 		case http.MethodPost:
+			if f.failPortTriggeringCreate {
+				http.Error(w, `{"error":{"code":500,"type":"internal_error","message":"simulated port triggering failure"}}`, http.StatusInternalServerError)
+				return
+			}
 			var rule synclayer.PortTriggeringRule
 			if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -694,6 +701,32 @@ func (f *advancedFake) handler() http.Handler {
 		}
 	})
 
+	mux.HandleFunc("/api/v1/gateway/about", func(w http.ResponseWriter, r *http.Request) {
+		if !f.auth(w, r) {
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"modelName": "SXEP200W",
+			"serialNo":  "TEST-SERIAL",
+			"hardware":  map[string]any{"version": "1.0"},
+			"software":  map[string]any{"version": "1.0", "buildTime": "2026-01-01T00:00:00Z"},
+		})
+	})
+
+	// Any endpoint this fake does not model answers as an empty device: the
+	// unified resource reads every section, so a test that targets one page
+	// should not have to stub the rest.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte("null"))
+			return
+		}
+		f.mu.Lock()
+		f.events = append(f.events, "unexpected_write "+r.Method+" "+r.URL.Path)
+		f.mu.Unlock()
+		http.Error(w, "unexpected write: "+r.Method+" "+r.URL.Path, http.StatusInternalServerError)
+	})
+
 	return mux
 }
 
@@ -723,7 +756,7 @@ func TestNetworkOptionsPartialWritesAndALG(t *testing.T) {
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
 		CheckDestroy: func(_ *terraform.State) error {
-			// This resource has no neutral value, so destroy must leave the
+			// The resource has no neutral value, so destroy must leave the
 			// device as the last apply left it, and must not write anything.
 			if f.options.NATTCPTimer != 7200 || !f.options.Multicast || f.options.NATUDPTimer != 300 {
 				return fmt.Errorf("destroy changed the network options: %+v", f.options)
@@ -749,9 +782,9 @@ func TestNetworkOptionsPartialWritesAndALG(t *testing.T) {
 				// The whole options object still has to go out, and the helper
 				// list must be left alone.
 				Config: `
-resource "synclayer_sxep200w_network_options" "t" {
-  nat_tcp_timer  = 7200
-  multicast      = true
+resource "synclayer_sxep200w" "t" {
+  network_option_nat_tcp_timer = 7200
+  network_option_multicast     = true
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.eventCount("alg_put") != 0 {
@@ -773,10 +806,10 @@ resource "synclayer_sxep200w_network_options" "t" {
 				// Declaring the helpers writes the whole list: the ones left
 				// out are switched off.
 				Config: `
-resource "synclayer_sxep200w_network_options" "t" {
-  nat_tcp_timer = 7200
-  multicast     = true
-  alg_enabled   = ["ftp"]
+resource "synclayer_sxep200w" "t" {
+  network_option_nat_tcp_timer = 7200
+  network_option_multicast     = true
+  network_option_alg_enabled   = ["ftp"]
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.eventCount("alg_put") != 1 {
@@ -792,9 +825,9 @@ resource "synclayer_sxep200w_network_options" "t" {
 				},
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_network_options.t",
+				ResourceName:      "synclayer_sxep200w.t",
 				ImportState:       true,
-				ImportStateId:     networkOptionsID,
+				ImportStateIdFunc: importStateID,
 				ImportStateVerify: true,
 			},
 		},
@@ -824,9 +857,9 @@ func TestFirewallLifecycle(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config: `
-resource "synclayer_sxep200w_firewall" "t" {
-  ipv4_level                  = "medium"
-  ipv4_block_port_scan_detection = true
+resource "synclayer_sxep200w" "t" {
+  firewall_ipv4_level                    = "medium"
+  firewall_ipv4_block_port_scan_detection = true
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.fw.IPv4.Level != "medium" {
@@ -845,10 +878,10 @@ resource "synclayer_sxep200w_firewall" "t" {
 			{
 				// The level and the block flags are independent.
 				Config: `
-resource "synclayer_sxep200w_firewall" "t" {
-  ipv4_level                  = "low"
-  ipv4_block_port_scan_detection = true
-  ipv4_block_ip_spoofing      = true
+resource "synclayer_sxep200w" "t" {
+  firewall_ipv4_level                    = "low"
+  firewall_ipv4_block_port_scan_detection = true
+  firewall_ipv4_block_ip_spoofing         = true
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.fw.IPv4.Level != "low" {
@@ -861,9 +894,9 @@ resource "synclayer_sxep200w_firewall" "t" {
 				},
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_firewall.t",
+				ResourceName:      "synclayer_sxep200w.t",
 				ImportState:       true,
-				ImportStateId:     firewallID,
+				ImportStateIdFunc: importStateID,
 				ImportStateVerify: true,
 			},
 		},
@@ -884,12 +917,10 @@ func TestUPnPLifecycle(t *testing.T) {
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
 		CheckDestroy: func(_ *terraform.State) error {
-			// UPnP has an off state, and the timings it was left with are kept.
-			if f.upnp.Active {
-				return fmt.Errorf("UPnP is still on after destroy")
-			}
-			if f.upnp.Interval != 60 || f.upnp.TTL != 2 {
-				return fmt.Errorf("destroy changed the timings: %+v", f.upnp)
+			// Destroy leaves UPnP as the last apply left it, including the
+			// timings the device needs on every write.
+			if !f.upnp.Active || f.upnp.Interval != 60 || f.upnp.TTL != 2 {
+				return fmt.Errorf("destroy changed UPnP: %+v", f.upnp)
 			}
 			return nil
 		},
@@ -898,8 +929,8 @@ func TestUPnPLifecycle(t *testing.T) {
 				// Interval and TTL are not configured; the device still needs
 				// them on every write.
 				Config: `
-resource "synclayer_sxep200w_upnp" "t" {
-  active = false
+resource "synclayer_sxep200w" "t" {
+  upnp_active = false
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.upnp.Active {
@@ -913,9 +944,9 @@ resource "synclayer_sxep200w_upnp" "t" {
 			},
 			{
 				Config: `
-resource "synclayer_sxep200w_upnp" "t" {
-  active   = true
-  interval = 60
+resource "synclayer_sxep200w" "t" {
+  upnp_active   = true
+  upnp_interval = 60
 }`,
 				Check: func(_ *terraform.State) error {
 					if !f.upnp.Active || f.upnp.Interval != 60 || f.upnp.TTL != 2 {
@@ -925,9 +956,9 @@ resource "synclayer_sxep200w_upnp" "t" {
 				},
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_upnp.t",
+				ResourceName:      "synclayer_sxep200w.t",
 				ImportState:       true,
-				ImportStateId:     upnpID,
+				ImportStateIdFunc: importStateID,
 				ImportStateVerify: true,
 			},
 		},
@@ -947,19 +978,15 @@ func TestStaticRouteIPv6Lifecycle(t *testing.T) {
 		ProviderFactories: map[string]func() (*schema.Provider, error){
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
-		CheckDestroy: func(_ *terraform.State) error {
-			if len(f.routes) != 0 {
-				return fmt.Errorf("routes left behind: %+v", f.routes)
-			}
-			return nil
-		},
 		Steps: []resource.TestStep{
 			{
 				Config: `
-resource "synclayer_sxep200w_static_route_ipv6" "t" {
-  destination_ip = "2001:db8:1::"
-  prefix_length  = 64
-  gateway        = "fe80::1"
+resource "synclayer_sxep200w" "t" {
+  static_route_ipv6 {
+    destination_ip = "2001:db8:1::"
+    prefix_length  = 64
+    gateway        = "fe80::1"
+  }
 }`,
 				Check: func(_ *terraform.State) error {
 					if len(f.routes) != 1 {
@@ -972,13 +999,35 @@ resource "synclayer_sxep200w_static_route_ipv6" "t" {
 				},
 			},
 			{
-				// The update re-creates the route, so the id changes and the
-				// resource has to follow it.
+				// A change to another section must not rewrite an unchanged
+				// route: the firmware re-creates it and changes its id.
 				Config: `
-resource "synclayer_sxep200w_static_route_ipv6" "t" {
-  destination_ip = "2001:db8:1::"
-  prefix_length  = 48
-  gateway        = "fe80::1"
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+  static_route_ipv6 {
+    destination_ip = "2001:db8:1::"
+    prefix_length  = 64
+    gateway        = "fe80::1"
+  }
+}`,
+				Check: func(_ *terraform.State) error {
+					if n := f.eventCount("route6_update"); n != 0 {
+						return fmt.Errorf("the unchanged route was rewritten: route6_update = %d", n)
+					}
+					return nil
+				},
+			},
+			{
+				// The update re-creates the route under a new id. The key on
+				// this side changes too (prefix length is part of it), so the
+				// old route is removed after the new one lands.
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  static_route_ipv6 {
+    destination_ip = "2001:db8:1::"
+    prefix_length  = 48
+    gateway        = "fe80::1"
+  }
 }`,
 				Check: func(_ *terraform.State) error {
 					if len(f.routes) != 1 {
@@ -991,17 +1040,15 @@ resource "synclayer_sxep200w_static_route_ipv6" "t" {
 				},
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_static_route_ipv6.t",
-				ImportState:       true,
-				ImportStateVerify: true,
-				// The import id is the device id the resource holds at this
-				// point.
-				ImportStateIdFunc: func(s *terraform.State) (string, error) {
-					rs, ok := s.RootModule().Resources["synclayer_sxep200w_static_route_ipv6.t"]
-					if !ok {
-						return "", fmt.Errorf("resource not found in state")
+				// Removing the block removes the rule this resource manages.
+				Config: `
+resource "synclayer_sxep200w" "t" {
+}`,
+				Check: func(_ *terraform.State) error {
+					if len(f.routes) != 0 {
+						return fmt.Errorf("routes left behind: %+v", f.routes)
 					}
-					return rs.Primary.ID, nil
+					return nil
 				},
 			},
 		},
@@ -1031,8 +1078,8 @@ func TestNetworkOptionsRejectsUnknownALG(t *testing.T) {
 				// silently dropped, which would leave a configuration that
 				// never converges.
 				Config: `
-resource "synclayer_sxep200w_network_options" "t" {
-  alg_enabled = ["ftpp"]
+resource "synclayer_sxep200w" "t" {
+  network_option_alg_enabled = ["ftpp"]
 }`,
 				ExpectError: regexp.MustCompile("unknown ALG service code"),
 			},
@@ -1045,7 +1092,8 @@ resource "synclayer_sxep200w_network_options" "t" {
 }
 
 func TestStaticRouteIPv6PrefixLengthSchema(t *testing.T) {
-	validate := resourceStaticRouteIPv6().Schema["prefix_length"].ValidateFunc
+	elem := New().ResourcesMap["synclayer_sxep200w"].Schema["static_route_ipv6"].Elem.(*schema.Resource)
+	validate := elem.Schema["prefix_length"].ValidateFunc
 	if validate == nil {
 		t.Fatal("prefix_length has no ValidateFunc")
 	}
@@ -1060,4 +1108,310 @@ func TestStaticRouteIPv6PrefixLengthSchema(t *testing.T) {
 			t.Errorf("prefix_length %d should be refused", v)
 		}
 	}
+}
+
+// TestInvalidALGPreflightPreventsEarlierWrites covers a validation error found
+// in a section that is applied after the lists: it must be found before the
+// first list write, or a failed apply leaves a route behind.
+func TestInvalidALGPreflightPreventsEarlierWrites(t *testing.T) {
+	f := newAdvancedFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  static_route_ipv6 {
+    destination_ip = "2001:db8:1::"
+    prefix_length  = 64
+    gateway        = "fe80::1"
+  }
+  network_option_alg_enabled = ["ftpp"]
+}`,
+				ExpectError: regexp.MustCompile("unknown ALG service code"),
+			},
+		},
+	})
+
+	if n := f.eventCount("route6_create"); n != 0 {
+		t.Errorf("the route was written before the ALG check: route6_create = %d", n)
+	}
+}
+
+// TestUnchangedSectionIsNotWritten covers the management-port hazard: the port
+// is declared, but changing another section must not rewrite it (writing it
+// restarts the web service).
+func TestUnchangedSectionIsNotWritten(t *testing.T) {
+	f := newAdvancedFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  network_option_management_port = 8081
+  upnp_active                    = true
+}`,
+				Check: func(_ *terraform.State) error {
+					if n := f.eventCount("options_put"); n != 1 {
+						return fmt.Errorf("options_put = %d after the first apply, want 1", n)
+					}
+					return nil
+				},
+			},
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  network_option_management_port = 8081
+  upnp_active                    = false
+}`,
+				Check: func(_ *terraform.State) error {
+					if n := f.eventCount("options_put"); n != 1 {
+						return fmt.Errorf("the unchanged network options were written: options_put = %d", n)
+					}
+					if f.upnp.Active {
+						return fmt.Errorf("the UPnP change was not applied")
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// TestPacketFilterCreateConflictIsNotAdopted covers a conflict between
+// preflight and POST: another writer takes the priority after preflight, the
+// create fails, and recovery must not record that key as owned.
+func TestPacketFilterCreateConflictIsNotAdopted(t *testing.T) {
+	f := newAdvancedFake()
+	f.failAccessControlCreate = true
+	f.injectAccessControlConflict = true
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	config := `
+data "synclayer_sxep200w_system" "state_guard" {}
+
+resource "synclayer_sxep200w" "t" {
+  packet_filtering {
+    family      = "ipv4"
+    priority    = 20
+    filter_type = "deny"
+    protocol    = "udp"
+    description = "managed"
+  }
+}`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		CheckDestroy: func(s *terraform.State) error {
+			rs, ok := s.RootModule().Resources["synclayer_sxep200w.t"]
+			if !ok {
+				return fmt.Errorf("the failed create left no resource in state")
+			}
+			if got := rs.Primary.Attributes["packet_filtering.#"]; got != "" && got != "0" {
+				return fmt.Errorf("the conflicting rule was adopted into state: packet_filtering.# = %s", got)
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config:      config,
+				ExpectError: regexp.MustCompile("simulated access control failure"),
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failAccessControlCreate = false
+					f.injectAccessControlConflict = false
+					f.mu.Unlock()
+				},
+				Config:      config,
+				ExpectError: regexp.MustCompile("already used"),
+			},
+		},
+	})
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var external *synclayer.AccessControlRule
+	for i := range f.acRules["ipv4"] {
+		if f.acRules["ipv4"][i].Index == 20 {
+			external = &f.acRules["ipv4"][i]
+		}
+	}
+	if external == nil || external.Description != "someone else" {
+		t.Errorf("the external rule was disturbed: %+v", f.acRules["ipv4"])
+	}
+	for _, e := range f.events {
+		if e == "access_control_create" || e == "access_control_update" || e == "access_control_delete" {
+			t.Errorf("the conflicting priority was written: %v", f.events)
+		}
+	}
+}
+
+// TestSuccessfulPacketFilterCreateSurvivesLaterFailure keeps a confirmed
+// create in recovery: a later section failure must not make the retry see the
+// rule as externally owned.
+func TestSuccessfulPacketFilterCreateSurvivesLaterFailure(t *testing.T) {
+	f := newAdvancedFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+}`,
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failPortTriggeringCreate = true
+					f.mu.Unlock()
+				},
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+  packet_filtering {
+    family      = "ipv4"
+    priority    = 20
+    filter_type = "deny"
+    protocol    = "udp"
+    description = "managed"
+  }
+  port_triggering {
+    triggered_start_range = 1
+    triggered_end_range   = 1
+    forwarded_start_range = 2
+    forwarded_end_range   = 2
+  }
+}`,
+				ExpectError: regexp.MustCompile("simulated port triggering failure"),
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failPortTriggeringCreate = false
+					f.mu.Unlock()
+				},
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+  packet_filtering {
+    family      = "ipv4"
+    priority    = 20
+    filter_type = "deny"
+    protocol    = "udp"
+    description = "managed"
+  }
+}`,
+				Check: resource.TestCheckResourceAttr("synclayer_sxep200w.t", "packet_filtering.0.priority", "20"),
+			},
+		},
+	})
+}
+
+// TestPacketFilterApplyRaceDoesNotDeleteOldRule calls the update path directly
+// with a conflict that only appears on the apply-time read (preflight sees the
+// replacement priority free). The old rule must not be deleted before the
+// conflict is refused.
+func TestPacketFilterApplyRaceDoesNotDeleteOldRule(t *testing.T) {
+	f := newAdvancedFake()
+	f.acRules["ipv4"] = append(f.acRules["ipv4"], synclayer.AccessControlRule{
+		Index: 10, Active: true, Description: "managed", FilterType: "deny", Protocol: "udp",
+	})
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	client, err := synclayer.NewClient(synclayer.Config{BaseURL: srv.URL, Username: "admin", Password: "s3cret"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ctx := context.Background()
+	if err := client.Login(ctx); err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+
+	r := New().ResourcesMap["synclayer_sxep200w"]
+	prior := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"packet_filtering": []interface{}{map[string]interface{}{
+			"family": "ipv4", "priority": 10, "filter_type": "deny", "protocol": "udp", "description": "managed",
+		}},
+	})
+	prior.SetId("device")
+	priorState := prior.State()
+
+	cfg := terraform.NewResourceConfigRaw(map[string]interface{}{
+		"packet_filtering": []interface{}{map[string]interface{}{
+			"family": "ipv4", "priority": 20, "filter_type": "deny", "protocol": "udp", "description": "managed",
+		}},
+	})
+	diff, err := r.Diff(ctx, priorState, cfg, nil)
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	if diff == nil {
+		t.Fatal("Diff returned nil")
+	}
+
+	f.mu.Lock()
+	f.acGets = 0
+	f.acConflictAt = 2
+	f.mu.Unlock()
+
+	_, diags := r.Apply(ctx, priorState, diff, client)
+	if !diags.HasError() {
+		t.Fatal("expected the apply-time conflict to be refused")
+	}
+	if got := fmt.Sprint(diags); !strings.Contains(got, "already used") {
+		t.Fatalf("unexpected diagnostics: %s", got)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, rule := range f.acRules["ipv4"] {
+		if rule.Index == 10 {
+			for _, event := range f.events {
+				if event == "access_control_delete" {
+					t.Fatalf("the old rule was deleted before the conflict was refused: %v", f.events)
+				}
+			}
+			return
+		}
+	}
+	t.Fatalf("the old rule is missing: %+v", f.acRules["ipv4"])
 }

@@ -12,19 +12,19 @@ import (
 )
 
 func TestWifiGlobalMeshModeSchemaValidation(t *testing.T) {
-	validate := resourceWifiGlobal().Schema["mesh_mode"].ValidateFunc
+	validate := New().ResourcesMap["synclayer_sxep200w"].Schema["wifi_global_mesh_mode"].ValidateFunc
 	if validate == nil {
-		t.Fatal("mesh_mode has no ValidateFunc")
+		t.Fatal("wifi_global_mesh_mode has no ValidateFunc")
 	}
 
 	for _, mode := range []int{0, 2, 3} {
-		if _, errs := validate(mode, "mesh_mode"); len(errs) > 0 {
-			t.Errorf("mesh_mode %d should be accepted: %v", mode, errs)
+		if _, errs := validate(mode, "wifi_global_mesh_mode"); len(errs) > 0 {
+			t.Errorf("mesh mode %d should be accepted: %v", mode, errs)
 		}
 	}
 	for _, mode := range []int{1, 4} {
-		if _, errs := validate(mode, "mesh_mode"); len(errs) == 0 {
-			t.Errorf("mesh_mode %d should be refused by the schema", mode)
+		if _, errs := validate(mode, "wifi_global_mesh_mode"); len(errs) == 0 {
+			t.Errorf("mesh mode %d should be refused by the schema", mode)
 		}
 	}
 }
@@ -60,15 +60,14 @@ func TestWifiGlobalLifecycle(t *testing.T) {
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
 		CheckDestroy: func(_ *terraform.State) error {
-			// Neither setting can be removed, so destroy turns both off and
-			// leaves the PIN alone.
+			// Neither setting can be removed, and destroy does not write.
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			if f.wpsActive {
-				return fmt.Errorf("WPS is still enabled after destroy")
+			if !f.wpsActive {
+				return fmt.Errorf("destroy disabled WPS")
 			}
-			if f.meshMode != 0 {
-				return fmt.Errorf("mesh mode = %d after destroy, want 0", f.meshMode)
+			if f.meshMode != 3 {
+				return fmt.Errorf("mesh mode = %d after destroy, want 3", f.meshMode)
 			}
 			if f.wpsPIN != "00000000" {
 				return fmt.Errorf("WPS PIN changed on destroy: %q", f.wpsPIN)
@@ -79,35 +78,33 @@ func TestWifiGlobalLifecycle(t *testing.T) {
 			{
 				// Only WPS is declared: mesh keeps its device value.
 				Config: `
-resource "synclayer_sxep200w_wifi_global" "t" {
-  wps_active = false
+resource "synclayer_sxep200w" "t" {
+  wifi_global_wps_active = false
 }`,
 				Check: checkGlobal(false, 0, ""),
 			},
 			{
 				Config: `
-resource "synclayer_sxep200w_wifi_global" "t" {
-  wps_active         = true
-  mesh_mode          = 3
-  mesh_backhaul_band = "6"
+resource "synclayer_sxep200w" "t" {
+  wifi_global_wps_active         = true
+  wifi_global_mesh_mode          = 3
+  wifi_global_mesh_backhaul_band = "6"
 }`,
 				Check: checkGlobal(true, 3, "6"),
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_wifi_global.t",
+				ResourceName:      "synclayer_sxep200w.t",
 				ImportState:       true,
-				ImportStateId:     "global",
+				ImportStateIdFunc: importStateID,
 				ImportStateVerify: true,
 			},
 		},
 	})
 }
 
-func TestWifiGlobalPartialFailureKeepsID(t *testing.T) {
-	// A create writes two device settings. When the second write fails, the
-	// first must not be left applied but untracked: the id is recorded before
-	// anything is written, so the resource stays in state and its destroy can
-	// still switch the applied setting back off.
+func TestWifiGlobalPartialFailureKeepsState(t *testing.T) {
+	// A failed second write must keep the resource in state so the first setting
+	// is not orphaned.
 	f := newWifiFake()
 	f.wpsActive = false
 	f.failMeshWrite = true
@@ -122,25 +119,29 @@ func TestWifiGlobalPartialFailureKeepsID(t *testing.T) {
 		ProviderFactories: map[string]func() (*schema.Provider, error){
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
+		CheckDestroy: func(s *terraform.State) error {
+			if _, ok := s.RootModule().Resources["synclayer_sxep200w.t"]; !ok {
+				return fmt.Errorf("the failed create did not retain the resource in state")
+			}
+			return nil
+		},
 		Steps: []resource.TestStep{
 			{
 				Config: `
-resource "synclayer_sxep200w_wifi_global" "t" {
-  wps_active = true
-  mesh_mode  = 3
+data "synclayer_sxep200w_system" "state_guard" {}
+
+resource "synclayer_sxep200w" "t" {
+  wifi_global_wps_active = true
+  wifi_global_mesh_mode  = 3
 }`,
 				ExpectError: regexp.MustCompile("simulated failure"),
 			},
 		},
 	})
 
-	// The failed create left the resource in state, so the harness tore it down
-	// on the way out, and that teardown is what switched WPS back off. Had the
-	// id not been recorded before the first write, there would be nothing in
-	// state to tear down and WPS would still be on.
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.wpsActive {
-		t.Error("WPS is still enabled: the failed create kept no resource in state")
+	if !f.wpsActive {
+		t.Error("WPS was switched off by the teardown: destroy must not write")
 	}
 }

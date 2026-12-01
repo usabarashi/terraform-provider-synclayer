@@ -15,7 +15,6 @@ type About struct {
 	BaseMAC       string `json:"baseMac"`
 }
 
-// PortRange is an inclusive port interval used by port forwarding rules.
 type PortRange struct {
 	Start int `json:"start"`
 	End   int `json:"end"`
@@ -81,21 +80,18 @@ type reservedIPList struct {
 	Subnet   string       `json:"subnet"`
 }
 
-// DDNSResult is the runtime state reported by the DDNS subsystem.
 type DDNSResult struct {
 	ConnectionStatus string `json:"connectionStatus"`
 	ReturnCode       int    `json:"returnCode"`
 	IPAddress        string `json:"ipAddress"`
 }
 
-// DDNSProvider describes one selectable DDNS provider.
 type DDNSProvider struct {
 	Name       string   `json:"name"`
 	URL        string   `json:"url"`
 	DomainName []string `json:"domainName"`
 }
 
-// DDNSConfiguration is the mutable DDNS configuration.
 type DDNSConfiguration struct {
 	CurrentProvider int    `json:"currentProvider"`
 	Username        string `json:"username"`

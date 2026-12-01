@@ -11,23 +11,22 @@ import (
 )
 
 func TestLANReadOnlyFields(t *testing.T) {
-	lan := resourceLAN()
-	for _, name := range []string{"ip_address", "subnet", "mac_address"} {
-		field := lan.Schema[name]
+	r := New().ResourcesMap["synclayer_sxep200w"]
+	for _, name := range []string{"lan_ip_address", "lan_subnet", "lan_mac_address"} {
+		field := r.Schema[name]
 		if !field.Computed || field.Optional || field.Required {
 			t.Errorf("%s must be read-only (computed, not optional or required)", name)
 		}
 	}
-	// The DHCP fields are the manageable part.
-	for _, name := range []string{"dhcp_active", "dhcp_start_ip", "dhcp_end_ip", "dhcp_lease_time", "dhcp_wins_server", "dhcp_assignment"} {
-		field := lan.Schema[name]
+	for _, name := range []string{"lan_dhcp_active", "lan_dhcp_start_ip", "lan_dhcp_end_ip", "lan_dhcp_lease_time", "lan_dhcp_wins_server", "lan_dhcp_assignment"} {
+		field := r.Schema[name]
 		if !field.Computed || !field.Optional {
 			t.Errorf("%s should be optional and computed", name)
 		}
 	}
-	if validate := lan.Schema["dhcp_lease_time"].ValidateFunc; validate == nil {
-		t.Error("dhcp_lease_time has no ValidateFunc")
-	} else if _, errs := validate(0, "dhcp_lease_time"); len(errs) == 0 {
+	if validate := r.Schema["lan_dhcp_lease_time"].ValidateFunc; validate == nil {
+		t.Error("lan_dhcp_lease_time has no ValidateFunc")
+	} else if _, errs := validate(0, "lan_dhcp_lease_time"); len(errs) == 0 {
 		t.Error("a lease time of 0 should be refused")
 	}
 }
@@ -46,8 +45,8 @@ func TestLANLifecycle(t *testing.T) {
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
 		CheckDestroy: func(_ *terraform.State) error {
-			// A LAN has no neutral value, so destroy must leave it as the last
-			// apply left it and write nothing.
+			// A LAN has no neutral value, so destroying the resource must leave
+			// it as the last apply left it and write nothing.
 			if f.lan.IPv4.IPAddress != "192.168.0.1" || f.lan.IPv4.Subnet != "255.255.255.0" {
 				return fmt.Errorf("destroy changed the LAN address: %+v", f.lan.IPv4)
 			}
@@ -64,14 +63,14 @@ func TestLANLifecycle(t *testing.T) {
 				// Only a DHCP field is configured. The LAN address is read into
 				// state and must not change.
 				Config: `
-resource "synclayer_sxep200w_lan" "t" {
-  dhcp_lease_time = 43200
+resource "synclayer_sxep200w" "t" {
+  lan_dhcp_lease_time = 43200
 }`,
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("synclayer_sxep200w_lan.t", "ip_address", "192.168.0.1"),
-					resource.TestCheckResourceAttr("synclayer_sxep200w_lan.t", "subnet", "255.255.255.0"),
-					resource.TestCheckResourceAttr("synclayer_sxep200w_lan.t", "mac_address", "02:00:00:00:00:01"),
-					resource.TestCheckResourceAttr("synclayer_sxep200w_lan.t", "dhcp_lease_time", "43200"),
+					resource.TestCheckResourceAttr("synclayer_sxep200w.t", "lan_ip_address", "192.168.0.1"),
+					resource.TestCheckResourceAttr("synclayer_sxep200w.t", "lan_subnet", "255.255.255.0"),
+					resource.TestCheckResourceAttr("synclayer_sxep200w.t", "lan_mac_address", "02:00:00:00:00:01"),
+					resource.TestCheckResourceAttr("synclayer_sxep200w.t", "lan_dhcp_lease_time", "43200"),
 					func(_ *terraform.State) error {
 						if f.lan.IPv4.IPAddress != "192.168.0.1" || f.lan.IPv4.Subnet != "255.255.255.0" {
 							return fmt.Errorf("the write changed the LAN address: %+v", f.lan.IPv4)
@@ -92,9 +91,9 @@ resource "synclayer_sxep200w_lan" "t" {
 			},
 			{
 				Config: `
-resource "synclayer_sxep200w_lan" "t" {
-  dhcp_lease_time = 43200
-  dhcp_active     = false
+resource "synclayer_sxep200w" "t" {
+  lan_dhcp_lease_time = 43200
+  lan_dhcp_active     = false
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.lan.IPv4.DHCP.Active {
@@ -107,9 +106,9 @@ resource "synclayer_sxep200w_lan" "t" {
 				},
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_lan.t",
+				ResourceName:      "synclayer_sxep200w.t",
 				ImportState:       true,
-				ImportStateId:     lanID,
+				ImportStateIdFunc: importStateID,
 				ImportStateVerify: true,
 			},
 		},

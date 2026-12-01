@@ -2,22 +2,15 @@ package provider
 
 import (
 	"context"
-	"regexp"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/usabarashi/terraform-provider-synclayer/internal/provider/resources/sxep200w"
 	"github.com/usabarashi/terraform-provider-synclayer/internal/synclayer"
 )
 
-var macAddressRegexp = regexp.MustCompile(`^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$`)
-
-// New returns a fully configured Terraform provider.
-//
-// The provider is scoped to the manufacturer (SyncLayer); individual resources
-// and data sources are namespaced by product (for example
-// "synclayer_sxep200w_port_forwarding").
 func New() *schema.Provider {
 	return &schema.Provider{
 		Schema: map[string]*schema.Schema{
@@ -58,30 +51,12 @@ func New() *schema.Provider {
 			},
 		},
 
-		// The provider is scoped to the manufacturer (SyncLayer); individual
-		// resources and data sources are namespaced by product (SXEP200W).
 		ResourcesMap: map[string]*schema.Resource{
-			"synclayer_sxep200w_port_forwarding":   resourcePortForwarding(),
-			"synclayer_sxep200w_static_route":      resourceStaticRoute(),
-			"synclayer_sxep200w_reserved_ip":       resourceReservedIP(),
-			"synclayer_sxep200w_ddns":              resourceDDNS(),
-			"synclayer_sxep200w_dmz":               resourceDMZ(),
-			"synclayer_sxep200w_wifi_ssid":         resourceWifiSSID(),
-			"synclayer_sxep200w_wifi_radio":        resourceWifiRadio(),
-			"synclayer_sxep200w_wifi_global":       resourceWifiGlobal(),
-			"synclayer_sxep200w_network_options":   resourceNetworkOptions(),
-			"synclayer_sxep200w_firewall":          resourceFirewall(),
-			"synclayer_sxep200w_upnp":              resourceUPnP(),
-			"synclayer_sxep200w_static_route_ipv6": resourceStaticRouteIPv6(),
-			"synclayer_sxep200w_lan":               resourceLAN(),
-			"synclayer_sxep200w_packet_filtering":  resourcePacketFiltering(),
-			"synclayer_sxep200w_port_triggering":   resourcePortTriggering(),
-			"synclayer_sxep200w_eco_mode":          resourceEcoMode(),
-			"synclayer_sxep200w_datetime":          resourceDateTime(),
+			sxep200w.ResourceTypeName: sxep200w.NewResource(),
 		},
 
 		DataSourcesMap: map[string]*schema.Resource{
-			"synclayer_sxep200w_system": dataSourceSystem(),
+			"synclayer_sxep200w_system": sxep200w.NewSystemDataSource(),
 		},
 
 		ConfigureContextFunc: configureProvider,
@@ -114,13 +89,5 @@ func configureProvider(ctx context.Context, d *schema.ResourceData) (interface{}
 		}
 	}
 
-	return client, nil
-}
-
-func clientFromMeta(meta interface{}) (*synclayer.Client, diag.Diagnostics) {
-	client, ok := meta.(*synclayer.Client)
-	if !ok || client == nil {
-		return nil, diag.Errorf("provider is not configured; ensure the provider block is present and valid")
-	}
 	return client, nil
 }
