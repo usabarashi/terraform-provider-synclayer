@@ -49,7 +49,10 @@
           version = "0.1.0";
           src = ./.;
           vendorHash = "sha256-UCLOvJqLuyIXuGuX0913YtPvo1HthxN4wm0tRqjKRfg=";
-          subPackages = [ "." ];
+          subPackages = [ "./cmd/provider" ];
+          postInstall = ''
+            mv $out/bin/provider $out/bin/terraform-provider-synclayer
+          '';
         };
       });
     };

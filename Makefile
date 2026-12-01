@@ -9,7 +9,7 @@ PLATFORM := $(GOOS)_$(GOARCH)
 default: build
 
 build:
-	go build -o $(BINARY) .
+	go build -o $(BINARY) ./cmd/provider
 
 install: build
 	mkdir -p "$$HOME/.terraform.d/plugins/registry.terraform.io/usabarashi/synclayer/$(VERSION)/$(PLATFORM)"

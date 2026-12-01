@@ -1,7 +1,7 @@
 version: 2
 
 builds:
-  - main: .
+  - main: ./cmd/provider
     binary: "terraform-provider-synclayer_v{{ .Version }}"
     env:
       - CGO_ENABLED=0

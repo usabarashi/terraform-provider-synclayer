@@ -13,23 +13,45 @@ An unofficial Terraform provider for **SyncLayer** home gateways, built with
 ## Naming convention
 
 - The **provider** is scoped to the manufacturer: `synclayer`.
-- **Resources and data sources** are namespaced by product. The `SXEP200W`
+- The **resource and data source** are namespaced by product. The `SXEP200W`
   gateway uses:
-  - `synclayer_sxep200w_port_forwarding`
-  - `synclayer_sxep200w_static_route`
-  - `synclayer_sxep200w_reserved_ip`
-  - `synclayer_sxep200w_ddns` (singleton)
-  - `synclayer_sxep200w_dmz` (singleton)
-  - data source `synclayer_sxep200w_system`
+  - resource `synclayer_sxep200w` — manages the whole device as one object,
+    grouped by settings page (`lan_*`, `wifi_*`, ...) with list blocks for the
+    objects the device stores in lists
+  - data source `synclayer_sxep200w_system` — model, serial number and firmware
 
 When adding support for another product, follow the same pattern:
-`synclayer_<product>_<resource>`.
+`synclayer_<product>`.
+
+## Resource model
+
+- Singleton settings are flat, prefixed attributes (`lan_dhcp_active`,
+  `wifi_global_wps_active`, ...). They are `Optional` + `Computed`, are written
+  only when at least one field of the group is configured in the raw config, and
+  a write replays the object the device reports.
+- Lists are `Optional` nested blocks whose entries the resource owns. Removing an
+  entry deletes the device object; WiFi radios and SSID slots cannot be deleted,
+  so removing one only stops managing it. Entries never listed are untouched.
+- For `packet_filtering`, an occupied `(family, priority)` key is refused
+  unless this resource tracks it in state. If a rule is replaced out of band at
+  a tracked key, the provider treats the replacement as an edit. For the other
+  keyed lists, a configured entry whose identity matches a device object is
+  updated in place even when the key is not in prior state.
+
+- `Create` records the id before the first write and reads every section after
+  applying. `Delete` only removes the resource from state: the unified resource
+  has no neutral value to write back.
+- `Read` refreshes singletons from the device and refreshes list entries that are
+  already in state; it never adopts unlisted device objects. Import therefore
+  reads singletons only.
 
 ## Layout
 
 ```
-main.go                     plugin entrypoint
-internal/provider/          provider schema, resources, data sources
+cmd/provider/main.go        plugin entrypoint
+internal/provider/          provider schema and configure
+internal/provider/resources/sxep200w/
+                            the unified resource, its sections and data source
 internal/synclayer/         device REST client, crypto, wire types
 docs/                       Terraform Registry docs (hand-written)
 examples/                   runnable examples (tfplugindocs layout)
@@ -55,8 +77,11 @@ gofmt -l .
   independently; keep them that way. `gitleaks` is enabled.
 - The management API is **plain HTTP by design**. Do not report the missing TLS
   as a vulnerability; do report leaked secrets or tokens.
-- Preserve **plan/apply idempotency**. Be careful with `Optional` +
-  `Computed` attributes and use `CustomizeDiff` where a value is recomputed.
+- Preserve **plan/apply idempotency**. Singleton settings are `Optional` +
+  `Computed` and are written only when configured; use `CustomizeDiff` where a
+  value is recomputed. Lists are plain `Optional` blocks: removing an entry must
+  remove the device object (or stop managing a fixed slot), and entries the
+  configuration never named must be left alone.
 - Tests must not require a live device; use `httptest` fakes.
 
 ## Device API notes

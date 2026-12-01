@@ -1,13 +1,11 @@
 package provider
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -405,6 +403,17 @@ func (f *wifiFake) handler() http.Handler {
 		}
 	})
 
+	// Any endpoint this fake does not model answers as an empty device: the
+	// unified resource reads every section, so a test that targets one page
+	// should not have to stub the rest.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte("null"))
+			return
+		}
+		_, _ = w.Write([]byte("{}"))
+	})
+
 	return mux
 }
 
@@ -444,10 +453,10 @@ func TestWifiSSIDPartialUpdate(t *testing.T) {
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
 		CheckDestroy: func(_ *terraform.State) error {
-			// Destroying the resource disables the SSID and keeps the PSK.
+			// Destroying the device resource leaves the SSID alone.
 			_, gotPassword, _, gotActive, _ := f.state()
-			if gotActive {
-				return fmt.Errorf("SSID is still active after destroy")
+			if !gotActive {
+				return fmt.Errorf("the SSID was disabled by destroy")
 			}
 			if gotPassword != "stored-psk" {
 				return fmt.Errorf("PSK changed on destroy: %q", gotPassword)
@@ -459,97 +468,50 @@ func TestWifiSSIDPartialUpdate(t *testing.T) {
 				// Only some attributes are set: the rest keep their device value
 				// and the PSK is preserved through the update.
 				Config: `
-resource "synclayer_sxep200w_wifi_ssid" "t" {
-  band  = "2.4g"
-  index = 0
-  name  = "first"
+resource "synclayer_sxep200w" "t" {
+  wifi_ssid {
+    band  = "2.4g"
+    index = 0
+    name  = "first"
+  }
 }`,
 				Check: checkState("first", false, true, 75),
 			},
 			{
 				Config: `
-resource "synclayer_sxep200w_wifi_ssid" "t" {
-  band        = "2.4g"
-  index       = 0
-  name        = "second"
-  hidden_ssid = true
+resource "synclayer_sxep200w" "t" {
+  wifi_ssid {
+    band        = "2.4g"
+    index       = 0
+    name        = "second"
+    hidden_ssid = true
+  }
 }`,
 				Check: checkState("second", true, true, 75),
 			},
 			{
 				Config: `
-resource "synclayer_sxep200w_wifi_ssid" "t" {
-  band         = "2.4g"
-  index        = 0
-  name         = "second"
-  hidden_ssid  = true
-  client_limit = 70
+resource "synclayer_sxep200w" "t" {
+  wifi_ssid {
+    band         = "2.4g"
+    index        = 0
+    name         = "second"
+    hidden_ssid  = true
+    client_limit = 70
+  }
 }`,
 				Check: checkState("second", true, true, 70),
 			},
 			{
-				ResourceName:            "synclayer_sxep200w_wifi_ssid.t",
-				ImportState:             true,
-				ImportStateId:           "2.4g/0",
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"password"},
-			},
-			{
-				// Slots the web UI cannot operate must not be imported.
-				ResourceName:  "synclayer_sxep200w_wifi_ssid.t",
-				ImportState:   true,
-				ImportStateId: "5g/2",
-				ExpectError:   regexp.MustCompile("SSID index 2 is not manageable"),
+				// A slot that is no longer listed stops being managed; it is not
+				// disabled or deleted.
+				Config: `
+resource "synclayer_sxep200w" "t" {
+}`,
+				Check: checkState("second", true, true, 70),
 			},
 		},
 	})
-}
-
-func TestWifiSSIDCleanupPath(t *testing.T) {
-	// A slot managed before the restriction (e.g. 5g/2) must still be readable
-	// and deletable, so it can be removed from state by deleting its block.
-	f := newWifiFake()
-	srv := httptest.NewServer(f.handler())
-	defer srv.Close()
-
-	client, err := synclayer.NewClient(synclayer.Config{
-		BaseURL:  srv.URL,
-		Username: "admin",
-		Password: "s3cret",
-	})
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	ctx := context.Background()
-	if err := client.Login(ctx); err != nil {
-		t.Fatalf("Login: %v", err)
-	}
-
-	r := resourceWifiSSID()
-	d := schema.TestResourceDataRaw(t, r.Schema, nil)
-	d.SetId("5g/2")
-
-	if diags := resourceWifiSSIDRead(ctx, d, client); diags.HasError() {
-		t.Fatalf("read 5g/2: %v", diags)
-	}
-	if d.Id() == "" {
-		t.Fatal("read cleared the id unexpectedly")
-	}
-	if got := d.Get("name").(string); got != "initial" {
-		t.Errorf("read name = %q, want %q", got, "initial")
-	}
-
-	if diags := resourceWifiSSIDDelete(ctx, d, client); diags.HasError() {
-		t.Fatalf("delete 5g/2: %v", diags)
-	}
-	if d.Id() != "" {
-		t.Errorf("delete did not clear the id")
-	}
-	if _, password, _, active, _ := f.state(); active {
-		t.Errorf("deleting the slot should have disabled it")
-	} else if password != "stored-psk" {
-		t.Errorf("PSK changed while deleting: %q", password)
-	}
 }
 
 func TestWifiRadioLifecycle(t *testing.T) {
@@ -580,47 +542,45 @@ func TestWifiRadioLifecycle(t *testing.T) {
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
 		CheckDestroy: func(_ *terraform.State) error {
-			// Destroying the resource turns the radio off.
+			// Destroying the device resource leaves the radio on.
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			if f.radioActive {
-				return fmt.Errorf("radio is still active after destroy")
+			if !f.radioActive {
+				return fmt.Errorf("the radio was disabled by destroy")
 			}
 			return nil
 		},
 		Steps: []resource.TestStep{
 			{
 				Config: `
-resource "synclayer_sxep200w_wifi_radio" "t" {
-  band         = "2.4g"
-  active       = true
-  channel      = "auto"
-  bandwidth    = "40"
-  output_power = "high"
+resource "synclayer_sxep200w" "t" {
+  wifi_radio {
+    band         = "2.4g"
+    active       = true
+    channel      = "auto"
+    bandwidth    = "40"
+    output_power = "high"
+  }
 }`,
 				Check: checkRadio(true, "40"),
 			},
 			{
 				Config: `
-resource "synclayer_sxep200w_wifi_radio" "t" {
-  band      = "2.4g"
-  active    = true
-  bandwidth = "20"
+resource "synclayer_sxep200w" "t" {
+  wifi_radio {
+    band      = "2.4g"
+    active    = true
+    bandwidth = "20"
+  }
 }`,
 				Check: checkRadio(true, "20"),
-			},
-			{
-				ResourceName:      "synclayer_sxep200w_wifi_radio.t",
-				ImportState:       true,
-				ImportStateId:     "2.4g",
-				ImportStateVerify: false,
 			},
 		},
 	})
 }
 
 // sameStringSet reports whether two string slices hold the same values,
-// ignoring order.
+// ignoring order and case.
 func sameStringSet(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -734,13 +694,15 @@ func TestWifiSSIDAccessControl(t *testing.T) {
 				// The list is registered with mixed case on purpose: the
 				// canonical upper-case form must not fight the configuration.
 				Config: `
-resource "synclayer_sxep200w_wifi_ssid" "t" {
-  band                 = "2.4g"
-  index                = 0
-  name                 = "initial"
-  access_control       = true
-  access_control_allow = true
-  access_control_rules = ["aa:bb:cc:dd:ee:01", "AA:BB:CC:DD:EE:02"]
+resource "synclayer_sxep200w" "t" {
+  wifi_ssid {
+    band                 = "2.4g"
+    index                = 0
+    name                 = "initial"
+    access_control       = true
+    access_control_allow = true
+    access_control_rules = ["aa:bb:cc:dd:ee:01", "AA:BB:CC:DD:EE:02"]
+  }
 }`,
 				Check: resource.ComposeTestCheckFunc(
 					checkAccessControl(true, true, "AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"),
@@ -751,13 +713,15 @@ resource "synclayer_sxep200w_wifi_ssid" "t" {
 				// The same set in another order: the device reorders what it
 				// returns, so nothing may be planned here.
 				Config: `
-resource "synclayer_sxep200w_wifi_ssid" "t" {
-  band                 = "2.4g"
-  index                = 0
-  name                 = "initial"
-  access_control       = true
-  access_control_allow = true
-  access_control_rules = ["AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:01"]
+resource "synclayer_sxep200w" "t" {
+  wifi_ssid {
+    band                 = "2.4g"
+    index                = 0
+    name                 = "initial"
+    access_control       = true
+    access_control_allow = true
+    access_control_rules = ["AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:01"]
+  }
 }`,
 				Check: checkAccessControl(true, true, "AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"),
 			},
@@ -766,64 +730,21 @@ resource "synclayer_sxep200w_wifi_ssid" "t" {
 				// apply, so it must be disabled before the address is removed.
 				PreConfig: snapshot,
 				Config: `
-resource "synclayer_sxep200w_wifi_ssid" "t" {
-  band                 = "2.4g"
-  index                = 0
-  name                 = "initial"
-  access_control       = false
-  access_control_allow = false
-  access_control_rules = ["AA:BB:CC:DD:EE:01"]
+resource "synclayer_sxep200w" "t" {
+  wifi_ssid {
+    band                 = "2.4g"
+    index                = 0
+    name                 = "initial"
+    access_control       = false
+    access_control_allow = false
+    access_control_rules = ["AA:BB:CC:DD:EE:01"]
+  }
 }`,
 				Check: resource.ComposeTestCheckFunc(
 					checkAccessControl(false, false, "AA:BB:CC:DD:EE:01"),
 					checkOrder(false),
 				),
 			},
-			{
-				ResourceName:            "synclayer_sxep200w_wifi_ssid.t",
-				ImportState:             true,
-				ImportStateId:           "2.4g/0",
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"password"},
-			},
 		},
 	})
-}
-
-func TestWifiSSIDPartialFailureKeepsID(t *testing.T) {
-	// The resource is recorded before its first write, so a write that fails
-	// leaves a resource Terraform can still track rather than a change on the
-	// device with nothing pointing at it. The direct call is enough here: the
-	// configured attributes are not involved, only the id and the SSID write.
-	f := newWifiFake()
-	f.failSSIDWrite = true
-	srv := httptest.NewServer(f.handler())
-	defer srv.Close()
-
-	client, err := synclayer.NewClient(synclayer.Config{
-		BaseURL:  srv.URL,
-		Username: "admin",
-		Password: "s3cret",
-	})
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	ctx := context.Background()
-	if err := client.Login(ctx); err != nil {
-		t.Fatalf("Login: %v", err)
-	}
-
-	r := resourceWifiSSID()
-	d := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
-		"band":  "2.4g",
-		"index": 0,
-		"name":  "initial",
-	})
-
-	if diags := resourceWifiSSIDUpsert(ctx, d, client); !diags.HasError() {
-		t.Fatal("expected the SSID write to fail")
-	}
-	if d.Id() != "2.4g/0" {
-		t.Errorf("id = %q after a failed write, want %q", d.Id(), "2.4g/0")
-	}
 }

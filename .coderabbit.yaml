@@ -2,7 +2,7 @@
 
 language: "en-US"
 
-tone_instructions: "Concise, direct reviews. Unofficial Go Terraform provider (terraform-plugin-sdk/v2) for SyncLayer gateways; provider is manufacturer-scoped, resources are product-namespaced (synclayer_sxep200w_*). Focus on correctness and plan/apply idempotency."
+tone_instructions: "Concise, direct reviews. Unofficial Go Terraform provider (terraform-plugin-sdk/v2) for SyncLayer gateways; provider is manufacturer-scoped, the resource is product-scoped (synclayer_sxep200w). Focus on correctness and plan/apply idempotency."
 
 early_access: false
 
@@ -39,7 +39,7 @@ reviews:
         - HTTP client behaviour: access-token refresh, re-authentication on 401,
           concurrency, and error propagation
         - resource/data-source names must stay namespaced by product
-          (synclayer_sxep200w_*)
+          (synclayer_sxep200w)
         Prefer actionable findings over formatting nits (gofmt is enforced in CI).
 
     - path: "internal/synclayer/crypto.go"
@@ -63,7 +63,7 @@ reviews:
       instructions: |
         Terraform Registry style documentation. Check that examples compile, that
         argument/attribute lists match the Go schema, and that resource names
-        remain namespaced by product (synclayer_sxep200w_*).
+        remain namespaced by product (synclayer_sxep200w).
 
     - path: "examples/**/*.tf"
       instructions: |

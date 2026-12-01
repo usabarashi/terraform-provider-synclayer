@@ -7,10 +7,10 @@ description: |-
 # synclayer Provider
 
 The `synclayer` provider manages the local web management API of SyncLayer home
-gateways. The provider is scoped to the **manufacturer**; each resource and
-data source is namespaced by **product**. For the `SXEP200W` gateway that means
-resource types such as `synclayer_sxep200w_port_forwarding` and the
-`synclayer_sxep200w_system` data source.
+gateways. The provider is scoped to the **manufacturer**; its resource and data
+source are namespaced by **product**. For the `SXEP200W` gateway that means the
+`synclayer_sxep200w` resource, which manages the whole device as one object, and
+the read-only `synclayer_sxep200w_system` data source.
 
 ## Example Usage
 

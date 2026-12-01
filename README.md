@@ -1,10 +1,10 @@
 # terraform-provider-synclayer
 
 An unofficial Terraform provider for **SyncLayer** home gateways. The provider
-is scoped to the manufacturer, while resources and data sources are namespaced
-by product (`sxep200w` for the SXEP200W GPON gateway). It drives the device's
-local web management REST API (`/api/v1/...`) so that port forwarding, static
-routes, DHCP reservations, DDNS and DMZ can be managed as code.
+is scoped to the manufacturer and its resource is namespaced by product
+(`synclayer_sxep200w` for the SXEP200W GPON gateway). It drives the device's
+local web management REST API (`/api/v1/...`) so the gateway's settings can be
+managed as code through one Terraform resource.
 
 > **Status: pre-1.0 / experimental.** Interfaces and resource schemas may change
 > without notice, and the provider has not yet been validated against many
@@ -67,15 +67,18 @@ All arguments can be supplied through environment variables:
 
 ## Resources
 
-All resources are namespaced by product; the `SXEP200W` resources are:
+The device is managed as **one resource**, `synclayer_sxep200w`. It carries
+every setting the provider manages, grouped with a prefix that names the page
+they belong to (`lan_`, `wifi_`, `firewall_`, ...), plus list blocks for the
+objects the device stores in lists (`wifi_radio`, `wifi_ssid`,
+`port_forwarding`, `static_route`, `static_route_ipv6`, `reserved_ip`,
+`packet_filtering`, `port_triggering`).
 
-| Resource                              | Description                             |
-| ------------------------------------- | --------------------------------------- |
-| `synclayer_sxep200w_port_forwarding`  | Port forwarding (NAPT) rule             |
-| `synclayer_sxep200w_static_route`     | IPv4 static route                       |
-| `synclayer_sxep200w_reserved_ip`      | DHCP reserved IP address (static lease) |
-| `synclayer_sxep200w_ddns`             | Dynamic DNS client (singleton)          |
-| `synclayer_sxep200w_dmz`              | DMZ host (singleton)                    |
+Configure only what you want to manage: an unconfigured attribute keeps the
+value the device reports. Entries a list no longer names are removed from the
+device, while entries it never named (rules created in the web UI, the factory
+packet filter rules) are left untouched. Destroying the resource removes it from
+state and leaves the device as it is.
 
 ## Data sources
 
@@ -88,20 +91,24 @@ All resources are namespaced by product; the `SXEP200W` resources are:
 ```hcl
 data "synclayer_sxep200w_system" "this" {}
 
-resource "synclayer_sxep200w_port_forwarding" "ssh" {
-  service_type        = "SSH"
-  ip_address          = "192.168.0.10"
-  protocol            = "tcp"
-  local_port_start    = 22
-  local_port_end      = 22
-  external_port_start = 2222
-  external_port_end   = 2222
-}
+resource "synclayer_sxep200w" "gateway" {
+  lan_dhcp_active = true
 
-resource "synclayer_sxep200w_reserved_ip" "nas" {
-  mac_address = "AA:BB:CC:DD:EE:FF"
-  ip_address  = "192.168.0.20"
-  device_name = "nas"
+  port_forwarding {
+    service_type        = "SSH"
+    ip_address          = "192.168.0.10"
+    protocol            = "tcp"
+    local_port_start    = 22
+    local_port_end      = 22
+    external_port_start = 2222
+    external_port_end   = 2222
+  }
+
+  reserved_ip {
+    mac_address = "AA:BB:CC:DD:EE:FF"
+    ip_address  = "192.168.0.20"
+    device_name = "nas"
+  }
 }
 
 output "firmware" {
@@ -109,8 +116,46 @@ output "firmware" {
 }
 ```
 
-More examples live in [`examples/`](./examples) and per-resource documentation
-in [`docs/`](./docs).
+More examples live in [`examples/`](./examples) and the resource reference is
+[`docs/resources/sxep200w.md`](./docs/resources/sxep200w.md).
+
+### Upgrading from the per-page resources
+
+Earlier 0.1.x releases exposed one resource per settings page
+(`synclayer_sxep200w_port_forwarding`, `synclayer_sxep200w_lan`, ...). Those
+types are gone. Take a secure backup of the Terraform state first, then detach
+the old resources **without destroying them**:
+
+```sh
+terraform state pull > backup-before-unified-resource.tfstate
+terraform state rm synclayer_sxep200w_port_forwarding.ssh
+terraform state rm synclayer_sxep200w_lan.main
+# ...one per old resource address
+```
+
+Replace the old resource blocks with one `synclayer_sxep200w` resource and
+import it:
+
+```sh
+terraform import synclayer_sxep200w.gateway sxep200w
+```
+
+Detaching from state and importing are the no-write steps. The import reads the
+device's singleton settings; it does not adopt list entries. The first apply
+writes the list entries the configuration declares: an entry whose identity
+matches a device object is updated in place, while objects the configuration
+does not name are left alone. Inspect `terraform plan` before applying.
+
+Packet filter rules are the exception to in-place adoption: their identity is
+the address family and priority. Ownership is the key tracked in Terraform
+state, not proof of who created the current rule, so a rule replaced out of band
+at a tracked key looks like an edit. An occupied priority whose key is not in
+state is refused; choose a free priority or remove the old rule in the device
+web UI before applying.
+
+Running `terraform destroy` with the old configuration switches settings off
+(destroys have device side effects there), so use `state rm` rather than
+`destroy` when retiring the old resources.
 
 ## A note on the API
 

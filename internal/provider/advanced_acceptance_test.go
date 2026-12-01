@@ -694,7 +694,22 @@ func (f *advancedFake) handler() http.Handler {
 		}
 	})
 
+	// Any endpoint this fake does not model answers as an empty device: the
+	// unified resource reads every section, so a test that targets one page
+	// should not have to stub the rest.
+	mux.HandleFunc("/", f.emptyHandler())
+
 	return mux
+}
+
+func (f *advancedFake) emptyHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte("null"))
+			return
+		}
+		_, _ = w.Write([]byte("{}"))
+	}
 }
 
 func (f *advancedFake) eventCount(name string) int {
@@ -723,7 +738,7 @@ func TestNetworkOptionsPartialWritesAndALG(t *testing.T) {
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
 		CheckDestroy: func(_ *terraform.State) error {
-			// This resource has no neutral value, so destroy must leave the
+			// The resource has no neutral value, so destroy must leave the
 			// device as the last apply left it, and must not write anything.
 			if f.options.NATTCPTimer != 7200 || !f.options.Multicast || f.options.NATUDPTimer != 300 {
 				return fmt.Errorf("destroy changed the network options: %+v", f.options)
@@ -749,9 +764,9 @@ func TestNetworkOptionsPartialWritesAndALG(t *testing.T) {
 				// The whole options object still has to go out, and the helper
 				// list must be left alone.
 				Config: `
-resource "synclayer_sxep200w_network_options" "t" {
-  nat_tcp_timer  = 7200
-  multicast      = true
+resource "synclayer_sxep200w" "t" {
+  network_option_nat_tcp_timer = 7200
+  network_option_multicast     = true
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.eventCount("alg_put") != 0 {
@@ -773,10 +788,10 @@ resource "synclayer_sxep200w_network_options" "t" {
 				// Declaring the helpers writes the whole list: the ones left
 				// out are switched off.
 				Config: `
-resource "synclayer_sxep200w_network_options" "t" {
-  nat_tcp_timer = 7200
-  multicast     = true
-  alg_enabled   = ["ftp"]
+resource "synclayer_sxep200w" "t" {
+  network_option_nat_tcp_timer = 7200
+  network_option_multicast     = true
+  network_option_alg_enabled   = ["ftp"]
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.eventCount("alg_put") != 1 {
@@ -792,9 +807,9 @@ resource "synclayer_sxep200w_network_options" "t" {
 				},
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_network_options.t",
+				ResourceName:      "synclayer_sxep200w.t",
 				ImportState:       true,
-				ImportStateId:     networkOptionsID,
+				ImportStateIdFunc: importStateID,
 				ImportStateVerify: true,
 			},
 		},
@@ -824,9 +839,9 @@ func TestFirewallLifecycle(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config: `
-resource "synclayer_sxep200w_firewall" "t" {
-  ipv4_level                  = "medium"
-  ipv4_block_port_scan_detection = true
+resource "synclayer_sxep200w" "t" {
+  firewall_ipv4_level                    = "medium"
+  firewall_ipv4_block_port_scan_detection = true
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.fw.IPv4.Level != "medium" {
@@ -845,10 +860,10 @@ resource "synclayer_sxep200w_firewall" "t" {
 			{
 				// The level and the block flags are independent.
 				Config: `
-resource "synclayer_sxep200w_firewall" "t" {
-  ipv4_level                  = "low"
-  ipv4_block_port_scan_detection = true
-  ipv4_block_ip_spoofing      = true
+resource "synclayer_sxep200w" "t" {
+  firewall_ipv4_level                    = "low"
+  firewall_ipv4_block_port_scan_detection = true
+  firewall_ipv4_block_ip_spoofing         = true
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.fw.IPv4.Level != "low" {
@@ -861,9 +876,9 @@ resource "synclayer_sxep200w_firewall" "t" {
 				},
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_firewall.t",
+				ResourceName:      "synclayer_sxep200w.t",
 				ImportState:       true,
-				ImportStateId:     firewallID,
+				ImportStateIdFunc: importStateID,
 				ImportStateVerify: true,
 			},
 		},
@@ -884,12 +899,10 @@ func TestUPnPLifecycle(t *testing.T) {
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
 		CheckDestroy: func(_ *terraform.State) error {
-			// UPnP has an off state, and the timings it was left with are kept.
-			if f.upnp.Active {
-				return fmt.Errorf("UPnP is still on after destroy")
-			}
-			if f.upnp.Interval != 60 || f.upnp.TTL != 2 {
-				return fmt.Errorf("destroy changed the timings: %+v", f.upnp)
+			// Destroy leaves UPnP as the last apply left it, including the
+			// timings the device needs on every write.
+			if !f.upnp.Active || f.upnp.Interval != 60 || f.upnp.TTL != 2 {
+				return fmt.Errorf("destroy changed UPnP: %+v", f.upnp)
 			}
 			return nil
 		},
@@ -898,8 +911,8 @@ func TestUPnPLifecycle(t *testing.T) {
 				// Interval and TTL are not configured; the device still needs
 				// them on every write.
 				Config: `
-resource "synclayer_sxep200w_upnp" "t" {
-  active = false
+resource "synclayer_sxep200w" "t" {
+  upnp_active = false
 }`,
 				Check: func(_ *terraform.State) error {
 					if f.upnp.Active {
@@ -913,9 +926,9 @@ resource "synclayer_sxep200w_upnp" "t" {
 			},
 			{
 				Config: `
-resource "synclayer_sxep200w_upnp" "t" {
-  active   = true
-  interval = 60
+resource "synclayer_sxep200w" "t" {
+  upnp_active   = true
+  upnp_interval = 60
 }`,
 				Check: func(_ *terraform.State) error {
 					if !f.upnp.Active || f.upnp.Interval != 60 || f.upnp.TTL != 2 {
@@ -925,9 +938,9 @@ resource "synclayer_sxep200w_upnp" "t" {
 				},
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_upnp.t",
+				ResourceName:      "synclayer_sxep200w.t",
 				ImportState:       true,
-				ImportStateId:     upnpID,
+				ImportStateIdFunc: importStateID,
 				ImportStateVerify: true,
 			},
 		},
@@ -947,19 +960,15 @@ func TestStaticRouteIPv6Lifecycle(t *testing.T) {
 		ProviderFactories: map[string]func() (*schema.Provider, error){
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
-		CheckDestroy: func(_ *terraform.State) error {
-			if len(f.routes) != 0 {
-				return fmt.Errorf("routes left behind: %+v", f.routes)
-			}
-			return nil
-		},
 		Steps: []resource.TestStep{
 			{
 				Config: `
-resource "synclayer_sxep200w_static_route_ipv6" "t" {
-  destination_ip = "2001:db8:1::"
-  prefix_length  = 64
-  gateway        = "fe80::1"
+resource "synclayer_sxep200w" "t" {
+  static_route_ipv6 {
+    destination_ip = "2001:db8:1::"
+    prefix_length  = 64
+    gateway        = "fe80::1"
+  }
 }`,
 				Check: func(_ *terraform.State) error {
 					if len(f.routes) != 1 {
@@ -972,13 +981,16 @@ resource "synclayer_sxep200w_static_route_ipv6" "t" {
 				},
 			},
 			{
-				// The update re-creates the route, so the id changes and the
-				// resource has to follow it.
+				// The update re-creates the route under a new id. The key on
+				// this side changes too (prefix length is part of it), so the
+				// old route is removed after the new one lands.
 				Config: `
-resource "synclayer_sxep200w_static_route_ipv6" "t" {
-  destination_ip = "2001:db8:1::"
-  prefix_length  = 48
-  gateway        = "fe80::1"
+resource "synclayer_sxep200w" "t" {
+  static_route_ipv6 {
+    destination_ip = "2001:db8:1::"
+    prefix_length  = 48
+    gateway        = "fe80::1"
+  }
 }`,
 				Check: func(_ *terraform.State) error {
 					if len(f.routes) != 1 {
@@ -991,17 +1003,15 @@ resource "synclayer_sxep200w_static_route_ipv6" "t" {
 				},
 			},
 			{
-				ResourceName:      "synclayer_sxep200w_static_route_ipv6.t",
-				ImportState:       true,
-				ImportStateVerify: true,
-				// The import id is the device id the resource holds at this
-				// point.
-				ImportStateIdFunc: func(s *terraform.State) (string, error) {
-					rs, ok := s.RootModule().Resources["synclayer_sxep200w_static_route_ipv6.t"]
-					if !ok {
-						return "", fmt.Errorf("resource not found in state")
+				// An explicit empty list removes what this resource manages.
+				Config: `
+resource "synclayer_sxep200w" "t" {
+}`,
+				Check: func(_ *terraform.State) error {
+					if len(f.routes) != 0 {
+						return fmt.Errorf("routes left behind: %+v", f.routes)
 					}
-					return rs.Primary.ID, nil
+					return nil
 				},
 			},
 		},
@@ -1031,8 +1041,8 @@ func TestNetworkOptionsRejectsUnknownALG(t *testing.T) {
 				// silently dropped, which would leave a configuration that
 				// never converges.
 				Config: `
-resource "synclayer_sxep200w_network_options" "t" {
-  alg_enabled = ["ftpp"]
+resource "synclayer_sxep200w" "t" {
+  network_option_alg_enabled = ["ftpp"]
 }`,
 				ExpectError: regexp.MustCompile("unknown ALG service code"),
 			},
@@ -1045,7 +1055,8 @@ resource "synclayer_sxep200w_network_options" "t" {
 }
 
 func TestStaticRouteIPv6PrefixLengthSchema(t *testing.T) {
-	validate := resourceStaticRouteIPv6().Schema["prefix_length"].ValidateFunc
+	elem := New().ResourcesMap["synclayer_sxep200w"].Schema["static_route_ipv6"].Elem.(*schema.Resource)
+	validate := elem.Schema["prefix_length"].ValidateFunc
 	if validate == nil {
 		t.Fatal("prefix_length has no ValidateFunc")
 	}
