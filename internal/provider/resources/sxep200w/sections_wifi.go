@@ -50,8 +50,6 @@ func readWifi(ctx context.Context, client *synclayer.Client, d *schema.ResourceD
 	return readWifiSSIDs(ctx, client, d)
 }
 
-// --- Device-wide WiFi ------------------------------------------------------
-
 func applyWifiGlobal(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	if !anyConfigured(raw, "wifi_global_wps_active", "wifi_global_mesh_mode", "wifi_global_mesh_backhaul_band") {
 		return nil
@@ -103,8 +101,6 @@ func readWifiGlobal(ctx context.Context, client *synclayer.Client, d *schema.Res
 		"wifi_global_mesh_backhaul_band": mesh.BackhaulBand,
 	})
 }
-
-// --- WiFi radios -----------------------------------------------------------
 
 func applyWifiRadios(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	_, configured, known := rawList(raw, "wifi_radio")
@@ -179,8 +175,6 @@ func readWifiRadios(ctx context.Context, client *synclayer.Client, d *schema.Res
 	return d.Set("wifi_radio", out)
 }
 
-// --- WiFi SSIDs ------------------------------------------------------------
-
 // accessControlRuleName is the placeholder the device itself puts on an address
 // it has not seen before. Rule names are not managed here.
 const accessControlRuleName = "Unknown Device"
@@ -228,7 +222,6 @@ func applyWifiSSID(ctx context.Context, client *synclayer.Client, d *schema.Reso
 	// state is captured first.
 	filteringWasOn := current.AccessControl
 
-	// name is required, always apply it.
 	current.Name = stringField(block, "name")
 
 	if set, _ := attrConfigured(elem, "active"); set {
@@ -329,12 +322,10 @@ func applyWifiSSID(ctx context.Context, client *synclayer.Client, d *schema.Reso
 }
 
 // reconcileAccessControlRules brings an SSID's access control list in line with
-// the configured addresses.
-//
-// Addresses are added and removed one at a time — the way the device's own web
-// UI edits the list — because a write carrying the whole list does not replace
-// it faithfully unless every rule keeps the id the device assigned it
-// (verified on VER-01.06.05-EA).
+// the configured addresses. Addresses are added and removed one at a time —
+// the way the device's own web UI edits the list — because a write carrying the
+// whole list does not replace it faithfully unless every rule keeps the id the
+// device assigned it (verified on VER-01.06.05-EA).
 func reconcileAccessControlRules(ctx context.Context, client *synclayer.Client, band, index int, current *synclayer.WifiAccessControl, configured *schema.Set) error {
 	wanted := make(map[string]bool, configured.Len())
 	for _, v := range configured.List() {
@@ -355,7 +346,6 @@ func reconcileAccessControlRules(ctx context.Context, client *synclayer.Client, 
 		case !wanted[mac]:
 			extra = append(extra, rule)
 		case present[mac] > 1:
-			// A duplicate of an address that is kept.
 			present[mac]--
 			extra = append(extra, rule)
 		}
@@ -427,7 +417,6 @@ func readWifiSSIDs(ctx context.Context, client *synclayer.Client, d *schema.Reso
 			return err
 		}
 		if ssid == nil {
-			// The slot is gone; drop it so the next plan recreates it.
 			continue
 		}
 
@@ -463,7 +452,6 @@ func readWifiSSIDs(ctx context.Context, client *synclayer.Client, d *schema.Reso
 			entry["group_key"] = 0
 		}
 
-		// The access control list is a separate endpoint from the SSID itself.
 		ac, err := client.GetWifiAccessControl(ctx, band, index)
 		if err != nil {
 			return err

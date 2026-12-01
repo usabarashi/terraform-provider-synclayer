@@ -79,8 +79,6 @@ func (f *rulesFake) handler() http.Handler {
 		f.token = fmt.Sprintf("%016d-access-token", f.tokenSeq)
 		_ = json.NewEncoder(w).Encode(map[string]any{"accessToken": f.token, "expiresIn": 1200})
 	})
-
-	// Port forwarding -------------------------------------------------------
 	mux.HandleFunc("/api/v1/service/portForwarding", func(w http.ResponseWriter, r *http.Request) {
 		if !f.auth(w, r) {
 			return
@@ -150,8 +148,6 @@ func (f *rulesFake) handler() http.Handler {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
-
-	// IPv4 static routes ----------------------------------------------------
 	mux.HandleFunc("/api/v1/service/staticRoute", func(w http.ResponseWriter, r *http.Request) {
 		if !f.auth(w, r) {
 			return
@@ -230,8 +226,6 @@ func (f *rulesFake) handler() http.Handler {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
-
-	// DHCP reservations -----------------------------------------------------
 	mux.HandleFunc("/api/v1/service/reservedIP", func(w http.ResponseWriter, r *http.Request) {
 		if !f.auth(w, r) {
 			return
@@ -303,8 +297,6 @@ func (f *rulesFake) handler() http.Handler {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
-
-	// UPnP ----------------------------------------------------------------
 	mux.HandleFunc("/api/v1/service/upnp", func(w http.ResponseWriter, r *http.Request) {
 		if !f.auth(w, r) {
 			return
@@ -684,7 +676,7 @@ resource "synclayer_sxep200w" "t" {
 
 // TestAmbiguousDeviceIdentityIsRefused covers the case where the keyed model
 // cannot tell two device objects apart. An update or delete would hit a row the
-// configuration never created, so the provider must refuse before writing.
+// configuration does not track in state, so the provider must refuse before writing.
 func TestAmbiguousDeviceIdentityIsRefused(t *testing.T) {
 	f := newRulesFake()
 	f.reservations = []synclayer.ReservedIP{
@@ -772,9 +764,9 @@ resource "synclayer_sxep200w" "t" {
 }
 
 // TestLateCollectionConflictPreventsEarlierWrites checks that identity checks
-// run before the first write, not section by section. The ambiguous reservation
-// is validated after port forwarding in apply order; the earlier section must
-// still be untouched.
+// for every configured list run before the first write. The ambiguous
+// reservation would otherwise be reached only after port forwarding had been
+// applied.
 func TestLateCollectionConflictPreventsEarlierWrites(t *testing.T) {
 	f := newRulesFake()
 	f.reservations = []synclayer.ReservedIP{

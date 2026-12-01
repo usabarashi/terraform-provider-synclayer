@@ -103,9 +103,8 @@ resource "synclayer_sxep200w" "t" {
 }
 
 func TestWifiGlobalPartialFailureKeepsState(t *testing.T) {
-	// A create writes two device settings. When the second write fails, the
-	// first is already applied; the id was recorded before anything was
-	// written, so the resource stays in state and the change is not untracked.
+	// A failed second write must keep the resource in state so the first setting
+	// is not orphaned.
 	f := newWifiFake()
 	f.wpsActive = false
 	f.failMeshWrite = true
@@ -132,8 +131,6 @@ resource "synclayer_sxep200w" "t" {
 		},
 	})
 
-	// The failed create left the resource in state, so the harness tore it down
-	// on the way out; a state-only destroy does not switch WPS back off.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.wpsActive {

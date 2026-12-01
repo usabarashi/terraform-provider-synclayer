@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// ---------------------------------------------------------------------------
 // Packet filtering (/security/accessControl)
 //
 // The device keeps one rule list per address family. A rule is addressed by its
@@ -24,9 +23,7 @@ import (
 //   - a write carrying active=false is accepted (HTTP 200) and does nothing at
 //     all, because a rule has no disabled state: it exists and filters, or it
 //     does not exist.
-// ---------------------------------------------------------------------------
 
-// AccessControlEndpoint is one side (source or destination) of a rule.
 type AccessControlEndpoint struct {
 	Type      string `json:"type"`
 	IPAddress string `json:"ipAddress"`
@@ -102,8 +99,6 @@ func (c *Client) GetAccessControlRule(ctx context.Context, family string, index 
 // is in use. Nothing was written when it is returned.
 var ErrAccessControlPriorityTaken = errors.New("packet filter priority is already in use")
 
-// CreateAccessControlRule adds a rule at the index it carries.
-//
 // The device replaces whatever already sits at that index and offers nothing
 // like a conditional create: an If-None-Match header is ignored and the write
 // goes through anyway (checked on VER-01.06.05-EA). The slot is therefore
@@ -131,7 +126,6 @@ func (c *Client) CreateAccessControlRule(ctx context.Context, family string, rul
 	return c.request(ctx, http.MethodPost, "/security/accessControl/"+family, rule, nil)
 }
 
-// UpdateAccessControlRule replaces the rule at an index.
 func (c *Client) UpdateAccessControlRule(ctx context.Context, family string, index int, rule AccessControlRule) error {
 	rule.Index = index
 	if !rule.Active {
@@ -141,16 +135,12 @@ func (c *Client) UpdateAccessControlRule(ctx context.Context, family string, ind
 	return c.request(ctx, http.MethodPut, "/security/accessControl/"+family+"/"+strconv.Itoa(index), rule, nil)
 }
 
-// DeleteAccessControlRule removes the rule at an index.
 func (c *Client) DeleteAccessControlRule(ctx context.Context, family string, index int) error {
 	return c.request(ctx, http.MethodDelete, "/security/accessControl/"+family+"/"+strconv.Itoa(index), nil, nil)
 }
 
-// ---------------------------------------------------------------------------
 // Port triggering (/service/portTriggering)
-// ---------------------------------------------------------------------------
 
-// PortTriggeringRange is one side of a port triggering rule.
 type PortTriggeringRange struct {
 	Protocol   string `json:"protocol"`
 	StartRange int    `json:"startRange"`
@@ -174,7 +164,6 @@ type portTriggeringList struct {
 	MaxRules int                  `json:"maxRules"`
 }
 
-// ListPortTriggeringRules returns every configured port triggering rule.
 func (c *Client) ListPortTriggeringRules(ctx context.Context) ([]PortTriggeringRule, error) {
 	var resp portTriggeringList
 	if err := c.request(ctx, http.MethodGet, "/service/portTriggering", nil, &resp); err != nil {
@@ -183,7 +172,6 @@ func (c *Client) ListPortTriggeringRules(ctx context.Context) ([]PortTriggeringR
 	return resp.Rules, nil
 }
 
-// GetPortTriggeringRule returns a rule by id.
 func (c *Client) GetPortTriggeringRule(ctx context.Context, id int) (*PortTriggeringRule, error) {
 	rules, err := c.ListPortTriggeringRules(ctx)
 	if err != nil {
@@ -197,8 +185,6 @@ func (c *Client) GetPortTriggeringRule(ctx context.Context, id int) (*PortTrigge
 	return nil, nil
 }
 
-// CreatePortTriggeringRule adds a rule and returns its device-assigned id.
-//
 // The device does not report the id it assigned, so the rule is found again by
 // comparing what appeared against what was asked for. The whole discovery is
 // serialised: two creates running at the same time would otherwise see each
@@ -267,13 +253,11 @@ func samePortTriggeringRule(a, b PortTriggeringRule) bool {
 		a.Forwarded == b.Forwarded
 }
 
-// UpdatePortTriggeringRule replaces a rule.
 func (c *Client) UpdatePortTriggeringRule(ctx context.Context, id int, rule PortTriggeringRule) error {
 	rule.ID = id
 	return c.request(ctx, http.MethodPut, "/service/portTriggering/"+strconv.Itoa(id), rule, nil)
 }
 
-// DeletePortTriggeringRule removes a rule.
 func (c *Client) DeletePortTriggeringRule(ctx context.Context, id int) error {
 	return c.request(ctx, http.MethodDelete, "/service/portTriggering/"+strconv.Itoa(id), nil, nil)
 }

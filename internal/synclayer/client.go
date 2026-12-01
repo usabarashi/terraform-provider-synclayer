@@ -16,14 +16,12 @@ import (
 	"time"
 )
 
-// apiPrefix is prepended to every request path.
 const apiPrefix = "/api/v1"
 
 // tokenRefreshMargin is subtracted from the advertised token lifetime so that
 // the token is renewed slightly before it actually expires.
 const tokenRefreshMargin = 60 * time.Second
 
-// Config holds the provider configuration needed to talk to a device.
 type Config struct {
 	BaseURL  string
 	Username string
@@ -32,8 +30,8 @@ type Config struct {
 	Timeout  time.Duration
 }
 
-// Client is a small REST client for the SyncLayer/SXEP200W management API.
-// It transparently authenticates and refreshes the access token.
+// Client transparently authenticates and refreshes the access token for the
+// SyncLayer/SXEP200W management API.
 type Client struct {
 	baseURL  string
 	username string
@@ -116,7 +114,6 @@ func NewClient(cfg Config) (*Client, error) {
 // BaseURL returns the normalised base URL of the device.
 func (c *Client) BaseURL() string { return c.baseURL }
 
-// Login forces an authentication round-trip and stores the resulting token.
 func (c *Client) Login(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -308,7 +305,6 @@ func (c *Client) rawRequest(ctx context.Context, method, path, token string, bod
 	return nil
 }
 
-// APIError is a structured error returned by the device.
 type APIError struct {
 	StatusCode int
 	Code       int
@@ -358,11 +354,6 @@ func isUnauthorized(err error) bool {
 	return false
 }
 
-// ---------------------------------------------------------------------------
-// High level endpoints
-// ---------------------------------------------------------------------------
-
-// About returns static information about the device.
 func (c *Client) About(ctx context.Context) (*About, error) {
 	var about About
 	if err := c.request(ctx, http.MethodGet, "/gateway/about", nil, &about); err != nil {
@@ -371,9 +362,6 @@ func (c *Client) About(ctx context.Context) (*About, error) {
 	return &about, nil
 }
 
-// --- Port forwarding -------------------------------------------------------
-
-// ListPortForwarding returns every configured port forwarding rule.
 func (c *Client) ListPortForwarding(ctx context.Context) ([]PortForwardingRule, error) {
 	var resp portForwardingList
 	if err := c.request(ctx, http.MethodGet, "/service/portForwarding", nil, &resp); err != nil {
@@ -382,7 +370,6 @@ func (c *Client) ListPortForwarding(ctx context.Context) ([]PortForwardingRule, 
 	return resp.Rules, nil
 }
 
-// GetPortForwarding returns a single rule by id.
 func (c *Client) GetPortForwarding(ctx context.Context, id int) (*PortForwardingRule, error) {
 	rules, err := c.ListPortForwarding(ctx)
 	if err != nil {
@@ -396,7 +383,6 @@ func (c *Client) GetPortForwarding(ctx context.Context, id int) (*PortForwarding
 	return nil, nil
 }
 
-// CreatePortForwarding adds a rule and returns its device-assigned id.
 func (c *Client) CreatePortForwarding(ctx context.Context, rule PortForwardingRule) (int, error) {
 	var resp struct {
 		ID int `json:"id"`
@@ -430,20 +416,16 @@ func (c *Client) CreatePortForwarding(ctx context.Context, rule PortForwardingRu
 	return 0, errors.New("rule was created but could not be uniquely identified afterwards")
 }
 
-// UpdatePortForwarding replaces an existing rule.
 func (c *Client) UpdatePortForwarding(ctx context.Context, id int, rule PortForwardingRule) error {
 	rule.ID = id
 	return c.request(ctx, http.MethodPut, "/service/portForwarding/"+strconv.Itoa(id), rule, nil)
 }
 
-// DeletePortForwarding removes a rule. The firmware exposes deletion as a POST.
+// The firmware exposes deletion as a POST.
 func (c *Client) DeletePortForwarding(ctx context.Context, id int) error {
 	return c.request(ctx, http.MethodPost, "/service/portForwarding/"+strconv.Itoa(id), map[string]any{}, nil)
 }
 
-// --- Static routes ---------------------------------------------------------
-
-// ListStaticRoutes returns every configured IPv4 static route.
 func (c *Client) ListStaticRoutes(ctx context.Context) ([]StaticRoute, error) {
 	var resp staticRouteList
 	if err := c.request(ctx, http.MethodGet, "/service/staticRoute", nil, &resp); err != nil {
@@ -452,7 +434,6 @@ func (c *Client) ListStaticRoutes(ctx context.Context) ([]StaticRoute, error) {
 	return resp.List, nil
 }
 
-// GetStaticRoute returns a single route by id.
 func (c *Client) GetStaticRoute(ctx context.Context, id int) (*StaticRoute, error) {
 	routes, err := c.ListStaticRoutes(ctx)
 	if err != nil {
@@ -466,7 +447,6 @@ func (c *Client) GetStaticRoute(ctx context.Context, id int) (*StaticRoute, erro
 	return nil, nil
 }
 
-// CreateStaticRoute adds a route and returns its device-assigned id.
 func (c *Client) CreateStaticRoute(ctx context.Context, route StaticRoute) (int, error) {
 	var resp struct {
 		ID int `json:"id"`
@@ -518,14 +498,10 @@ func (c *Client) findStaticRouteID(ctx context.Context, route StaticRoute) (int,
 	return 0, errors.New("route could not be uniquely identified after the operation")
 }
 
-// DeleteStaticRoute removes a route.
 func (c *Client) DeleteStaticRoute(ctx context.Context, id int) error {
 	return c.request(ctx, http.MethodDelete, "/service/staticRoute/"+strconv.Itoa(id), nil, nil)
 }
 
-// --- Reserved IPs ----------------------------------------------------------
-
-// ListReservedIPs returns every DHCP reservation.
 func (c *Client) ListReservedIPs(ctx context.Context) ([]ReservedIP, error) {
 	var resp reservedIPList
 	if err := c.request(ctx, http.MethodGet, "/service/reservedIP", nil, &resp); err != nil {
@@ -534,7 +510,6 @@ func (c *Client) ListReservedIPs(ctx context.Context) ([]ReservedIP, error) {
 	return resp.Rules, nil
 }
 
-// GetReservedIP returns a single reservation by id.
 func (c *Client) GetReservedIP(ctx context.Context, id int) (*ReservedIP, error) {
 	rules, err := c.ListReservedIPs(ctx)
 	if err != nil {
@@ -548,7 +523,6 @@ func (c *Client) GetReservedIP(ctx context.Context, id int) (*ReservedIP, error)
 	return nil, nil
 }
 
-// CreateReservedIP adds a reservation and returns its device-assigned id.
 func (c *Client) CreateReservedIP(ctx context.Context, rule ReservedIP) (int, error) {
 	body := map[string]any{"rule": rule}
 	if err := c.request(ctx, http.MethodPost, "/service/reservedIP", body, nil); err != nil {
@@ -578,14 +552,10 @@ func (c *Client) UpdateReservedIP(ctx context.Context, id int, rule ReservedIP) 
 	return c.request(ctx, http.MethodPut, "/service/reservedIP/"+strconv.Itoa(id), rule, nil)
 }
 
-// DeleteReservedIP removes a reservation.
 func (c *Client) DeleteReservedIP(ctx context.Context, id int) error {
 	return c.request(ctx, http.MethodDelete, "/service/reservedIP/"+strconv.Itoa(id), nil, nil)
 }
 
-// --- DDNS ------------------------------------------------------------------
-
-// GetDDNS returns the current DDNS configuration and status.
 func (c *Client) GetDDNS(ctx context.Context) (*DDNS, error) {
 	var ddns DDNS
 	if err := c.request(ctx, http.MethodGet, "/service/ddns", nil, &ddns); err != nil {
@@ -666,9 +636,6 @@ func (c *Client) DisableDDNS(ctx context.Context) error {
 	return err
 }
 
-// --- DMZ -------------------------------------------------------------------
-
-// GetDMZ returns the current DMZ configuration.
 func (c *Client) GetDMZ(ctx context.Context) (*DMZ, error) {
 	var dmz DMZ
 	if err := c.request(ctx, http.MethodGet, "/service/dmz", nil, &dmz); err != nil {
@@ -677,7 +644,6 @@ func (c *Client) GetDMZ(ctx context.Context) (*DMZ, error) {
 	return &dmz, nil
 }
 
-// UpdateDMZ applies the DMZ configuration.
 func (c *Client) UpdateDMZ(ctx context.Context, dmz DMZ) error {
 	return c.request(ctx, http.MethodPut, "/service/dmz", dmz, nil)
 }

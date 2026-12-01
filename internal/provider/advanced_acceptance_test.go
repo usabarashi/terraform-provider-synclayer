@@ -47,17 +47,11 @@ type advancedFake struct {
 	triggers []synclayer.PortTriggeringRule
 	nextTrig int
 
-	// acInterleave makes another writer take a packet filter priority right
-	// after the first read, and triggerDecoy makes a second port triggering
-	// rule appear between the reads that identify a created one.
-	acInterleave bool
-	acGets       int
-	triggerDecoy bool
-
-	// acFailPost makes the packet filter write fail. For port triggering,
-	// triggerFailAfterCreate makes the read that follows a create fail (once),
-	// and triggerHideCreated makes those reads leave the created rule out.
-	acFailPost             bool
+	// triggerDecoy makes a second port triggering rule appear between the
+	// reads that identify a created one. triggerFailAfterCreate makes the read
+	// that follows a create fail once; triggerHideCreated makes those reads
+	// leave the created rule out.
+	triggerDecoy           bool
 	triggerFailAfterCreate bool
 	triggerListFails       int
 	triggerHideCreated     bool
@@ -345,15 +339,6 @@ func (f *advancedFake) handler() http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			family: map[string]any{"active": true, "maxRules": 32, "rules": rules},
 		})
-
-		f.acGets++
-		if f.acInterleave && f.acGets == 1 {
-			// Another writer takes priority 20 between the checks the provider
-			// makes before writing.
-			f.acRules[family] = append(f.acRules[family], synclayer.AccessControlRule{
-				Index: 20, Active: true, Description: "someone else", FilterType: "deny", Protocol: "tcp",
-			})
-		}
 	})
 	mux.HandleFunc("/api/v1/security/accessControl/", func(w http.ResponseWriter, r *http.Request) {
 		if !f.auth(w, r) {
@@ -382,10 +367,6 @@ func (f *advancedFake) handler() http.Handler {
 
 		switch {
 		case len(parts) == 1 && r.Method == http.MethodPost:
-			if f.acFailPost {
-				http.Error(w, `{"error":{"code":500,"type":"internal_error","message":"simulated failure"}}`, http.StatusInternalServerError)
-				return
-			}
 			var rule synclayer.AccessControlRule
 			if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -1003,7 +984,7 @@ resource "synclayer_sxep200w" "t" {
 				},
 			},
 			{
-				// An explicit empty list removes what this resource manages.
+				// Removing the block removes the rule this resource manages.
 				Config: `
 resource "synclayer_sxep200w" "t" {
 }`,

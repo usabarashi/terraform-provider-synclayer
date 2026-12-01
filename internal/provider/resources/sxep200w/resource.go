@@ -10,17 +10,9 @@ import (
 	"github.com/usabarashi/terraform-provider-synclayer/internal/synclayer"
 )
 
-// ResourceTypeName is the resource's full type name.
 const ResourceTypeName = "synclayer_sxep200w"
 
-// NewResource returns the single resource that manages an SXEP200W gateway.
-//
-// The device exposes every setting over the same local REST API under one
-// authenticated session, so the provider models the gateway as one Terraform
-// resource rather than one resource per settings page. Attribute groups are
-// prefixed by the page they belong to (`wifi_`, `lan_`, `network_option_`, ...).
-// Attributes that are not configured are left alone, and a list is exactly the
-// set of entries the resource owns.
+// NewResource returns the resource that manages an SXEP200W gateway.
 func NewResource() *schema.Resource {
 	return &schema.Resource{
 		Description: "Manages a SyncLayer SXEP200W gateway as a single resource.\n\n" +
@@ -110,9 +102,7 @@ func resourceDelete(_ context.Context, d *schema.ResourceData, _ interface{}) di
 	return nil
 }
 
-// applyConfigured writes every section that the configuration names.
-//
-// The raw configuration is used rather than the planned state so that an
+// applyConfigured writes the sections the raw configuration names, so an
 // attribute the user left out is not mistaken for one the device happens to
 // report: absent attributes keep the device value, and a list holds exactly the
 // entries the configuration names.
@@ -181,7 +171,6 @@ func applyConfigured(ctx context.Context, client *synclayer.Client, d *schema.Re
 	return nil
 }
 
-// readDevice refreshes every section from the device.
 func readDevice(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) error {
 	if err := readWifi(ctx, client, d); err != nil {
 		return fmt.Errorf("reading WiFi settings: %w", err)

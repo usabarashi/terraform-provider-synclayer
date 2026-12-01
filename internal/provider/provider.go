@@ -56,8 +56,6 @@ func New() *schema.Provider {
 			},
 		},
 
-		// The provider is scoped to the manufacturer (SyncLayer); individual
-		// resources and data sources are namespaced by product (SXEP200W).
 		ResourcesMap: map[string]*schema.Resource{
 			sxep200w.ResourceTypeName: sxep200w.NewResource(),
 		},

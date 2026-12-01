@@ -60,7 +60,6 @@ func TestUnifiedResourceSchema(t *testing.T) {
 		}
 	}
 
-	// Singleton groups are flat, prefixed attributes.
 	for _, name := range []string{
 		"wifi_global_wps_active", "lan_dhcp_active", "network_option_multicast",
 		"firewall_ipv4_active", "upnp_active", "ddns_active", "dmz_active",

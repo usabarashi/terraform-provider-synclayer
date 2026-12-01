@@ -48,12 +48,10 @@ func computedString(description string) *schema.Schema {
 	}
 }
 
-// managedList is a list of objects that the resource manages explicitly.
-//
-// The list is Optional but not Computed: it is exactly the set of entries the
+// managedList builds an Optional list that is exactly the set of entries the
 // configuration names. Removing a block therefore removes the device object it
-// describes (or stops managing a fixed slot), which is what a list in the
-// configuration means. Entries the configuration never named are not touched.
+// describes (or stops managing a fixed slot). Entries the configuration never
+// named are not touched.
 func managedList(description string, elem *schema.Resource) *schema.Schema {
 	return &schema.Schema{
 		Type:        schema.TypeList,
@@ -65,9 +63,6 @@ func managedList(description string, elem *schema.Resource) *schema.Schema {
 
 func deviceSchema() map[string]*schema.Schema {
 	s := map[string]*schema.Schema{
-		// ---------------------------------------------------------------
-		// WiFi (device-wide)
-		// ---------------------------------------------------------------
 		"wifi_global_wps_active": optBool("Whether Wi-Fi Protected Setup (WPS) is enabled."),
 		"wifi_global_wps_pin": {
 			Type:        schema.TypeString,
@@ -84,9 +79,6 @@ func deviceSchema() map[string]*schema.Schema {
 		},
 		"wifi_global_mesh_backhaul_band": optString("Band used for the mesh backhaul (the device's `bhBand`)."),
 
-		// ---------------------------------------------------------------
-		// LAN
-		// ---------------------------------------------------------------
 		"lan_ip_address": {
 			Type:     schema.TypeString,
 			Computed: true,
@@ -117,9 +109,6 @@ func deviceSchema() map[string]*schema.Schema {
 		"lan_dhcp_wins_server": optString("WINS server handed to DHCP clients."),
 		"lan_dhcp_assignment":  optString("How addresses are assigned (`manual` selects from the registered addresses)."),
 
-		// ---------------------------------------------------------------
-		// Advanced > Network options, ALG
-		// ---------------------------------------------------------------
 		"network_option_wan_icmpv4_blocking":   optBool("Block ICMPv4 (ping) from the WAN side."),
 		"network_option_wan_icmpv6_blocking":   optBool("Block ICMPv6 from the WAN side."),
 		"network_option_ipsec_passthrough":     optBool("Let IPsec traffic pass through to clients."),
@@ -164,9 +153,6 @@ func deviceSchema() map[string]*schema.Schema {
 				"as a difference on the next plan.",
 		},
 
-		// ---------------------------------------------------------------
-		// Firewall
-		// ---------------------------------------------------------------
 		"firewall_ipv4_active": optBool("Whether the IPv4 firewall is enabled."),
 		"firewall_ipv4_level": {
 			Type:         schema.TypeString,
@@ -181,9 +167,6 @@ func deviceSchema() map[string]*schema.Schema {
 		"firewall_ipv4_block_ip_spoofing":           optBool("Drop IPv4 packets with a spoofed source address."),
 		"firewall_ipv6_active":                      optBool("Whether the IPv6 firewall is enabled."),
 
-		// ---------------------------------------------------------------
-		// UPnP
-		// ---------------------------------------------------------------
 		"upnp_active": optBool("Whether UPnP is enabled."),
 		"upnp_interval": {
 			Type:         schema.TypeInt,
@@ -200,9 +183,6 @@ func deviceSchema() map[string]*schema.Schema {
 			Description:  "Time to live, in hops, of UPnP announcements.",
 		},
 
-		// ---------------------------------------------------------------
-		// DDNS
-		// ---------------------------------------------------------------
 		"ddns_active":        optBool("Whether the DDNS client is enabled."),
 		"ddns_provider_name": optString("DDNS provider name as reported by the device, e.g. `DynDNS`, `NoIP` or `User Define`."),
 		"ddns_username":      optString("Account username (or token, depending on the provider)."),
@@ -231,9 +211,6 @@ func deviceSchema() map[string]*schema.Schema {
 		"ddns_connection_status": computedString("Last connection status reported by the device."),
 		"ddns_ip_address":        computedString("Last IP address reported by the device."),
 
-		// ---------------------------------------------------------------
-		// DMZ
-		// ---------------------------------------------------------------
 		"dmz_active": optBool("Whether the DMZ host is enabled."),
 		"dmz_destination": {
 			Type:         schema.TypeString,
@@ -251,9 +228,6 @@ func deviceSchema() map[string]*schema.Schema {
 			Description:  "Subnet mask associated with the DMZ destination.",
 		},
 
-		// ---------------------------------------------------------------
-		// Eco mode
-		// ---------------------------------------------------------------
 		"eco_mode_active":           optBool("Whether eco mode is enabled."),
 		"eco_mode_type":             optInt("Eco mode type, as the device reports it."),
 		"eco_mode_schedule_enabled": optBool("Whether eco mode follows its own schedule."),
@@ -272,9 +246,6 @@ func deviceSchema() map[string]*schema.Schema {
 			Description:  "End of the schedule, as `HH:MM`.",
 		},
 
-		// ---------------------------------------------------------------
-		// Date and time
-		// ---------------------------------------------------------------
 		"datetime_ntp_active": optBool("Whether the device takes its time from NTP."),
 		"datetime_ntp_servers": {
 			Type:        schema.TypeList,
@@ -289,9 +260,6 @@ func deviceSchema() map[string]*schema.Schema {
 		"datetime_daylight_saving_start":  optString("Start of daylight saving, in the format the device expects."),
 		"datetime_daylight_saving_end":    optString("End of daylight saving, in the format the device expects."),
 
-		// ---------------------------------------------------------------
-		// WiFi radios
-		// ---------------------------------------------------------------
 		"wifi_radio": managedList(
 			"Radio settings of a WiFi band. Entries are matched by `band`; a band that is no longer listed keeps its settings.",
 			&schema.Resource{Schema: map[string]*schema.Schema{
@@ -309,9 +277,6 @@ func deviceSchema() map[string]*schema.Schema {
 			}},
 		),
 
-		// ---------------------------------------------------------------
-		// WiFi SSIDs
-		// ---------------------------------------------------------------
 		"wifi_ssid": managedList(
 			"WiFi network (SSID) on a band. Entries are matched by `band` and `index`. "+
 				"Only the primary (0) and secondary (1) slots are manageable; a slot that "+
@@ -375,9 +340,6 @@ func deviceSchema() map[string]*schema.Schema {
 			}},
 		),
 
-		// ---------------------------------------------------------------
-		// Port forwarding
-		// ---------------------------------------------------------------
 		"port_forwarding": managedList(
 			"Port forwarding (NAPT) rules. Entries are matched by `ip_address`, `protocol` "+
 				"and the external port range. A rule that is no longer listed is deleted; "+
@@ -428,9 +390,6 @@ func deviceSchema() map[string]*schema.Schema {
 			}},
 		),
 
-		// ---------------------------------------------------------------
-		// Static routes (IPv4)
-		// ---------------------------------------------------------------
 		"static_route": managedList(
 			"IPv4 static routes. Entries are matched by `destination_ip`, `subnet` and "+
 				"`gateway`. A route that is no longer listed is deleted; routes created "+
@@ -466,9 +425,6 @@ func deviceSchema() map[string]*schema.Schema {
 			}},
 		),
 
-		// ---------------------------------------------------------------
-		// Static routes (IPv6)
-		// ---------------------------------------------------------------
 		"static_route_ipv6": managedList(
 			"IPv6 static routes. Entries are matched by `destination_ip`, `prefix_length` "+
 				"and `gateway`. A route that is no longer listed is deleted; routes created "+
@@ -504,9 +460,6 @@ func deviceSchema() map[string]*schema.Schema {
 			}},
 		),
 
-		// ---------------------------------------------------------------
-		// Reserved IP addresses
-		// ---------------------------------------------------------------
 		"reserved_ip": managedList(
 			"DHCP reserved IP addresses (static leases). Entries are matched by "+
 				"`mac_address`. A reservation that is no longer listed is deleted. MAC "+
@@ -528,9 +481,6 @@ func deviceSchema() map[string]*schema.Schema {
 			}},
 		),
 
-		// ---------------------------------------------------------------
-		// Packet filtering
-		// ---------------------------------------------------------------
 		"packet_filtering": managedList(
 			"Packet filter rules. Entries are matched by `family` and `priority` (the "+
 				"device's rule index). Unlisted device rules, including the factory "+
@@ -577,9 +527,6 @@ func deviceSchema() map[string]*schema.Schema {
 			}},
 		),
 
-		// ---------------------------------------------------------------
-		// Port triggering
-		// ---------------------------------------------------------------
 		"port_triggering": managedList(
 			"Port triggering rules. A rule opens a forwarded range while traffic is seen "+
 				"on its triggered range. Entries are matched by their description and the "+

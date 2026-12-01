@@ -12,8 +12,6 @@ import (
 	"github.com/usabarashi/terraform-provider-synclayer/internal/synclayer"
 )
 
-// blockValue helpers keep the section code readable: values inside a list
-// element arrive as an interface{} map whose fields are Optional+Computed.
 func stringField(block map[string]interface{}, name string) string {
 	v, _ := block[name].(string)
 	return v
@@ -39,8 +37,6 @@ func mapsOf(v interface{}) []map[string]interface{} {
 	}
 	return out
 }
-
-// --- Port forwarding -------------------------------------------------------
 
 type portForwardKey struct {
 	protocol   string
@@ -96,7 +92,6 @@ func portForwardingRule(block map[string]interface{}, current *synclayer.PortFor
 func applyPortForwarding(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	_, _, known := rawList(raw, "port_forwarding")
 	if !known {
-		// The list is not known yet; validation happens before apply.
 		return nil
 	}
 
@@ -179,7 +174,6 @@ func readPortForwarding(ctx context.Context, client *synclayer.Client, d *schema
 		key := portForwardKeyOf(block).String()
 		rule, ok := byKey[key]
 		if !ok {
-			// The rule is gone; drop it so the next plan recreates it.
 			continue
 		}
 		out = append(out, map[string]interface{}{
@@ -195,8 +189,6 @@ func readPortForwarding(ctx context.Context, client *synclayer.Client, d *schema
 	}
 	return d.Set("port_forwarding", out)
 }
-
-// --- Static routes (IPv4) --------------------------------------------------
 
 func staticRouteKeyOf(block map[string]interface{}) string {
 	return fmt.Sprintf("%s|%s|%s",
@@ -251,7 +243,6 @@ func staticRouteFrom(block map[string]interface{}, elem cty.Value, current *sync
 func applyStaticRoutes(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	_, _, known := rawList(raw, "static_route")
 	if !known {
-		// The list is not known yet; validation happens before apply.
 		return nil
 	}
 
@@ -351,8 +342,6 @@ func readStaticRoutes(ctx context.Context, client *synclayer.Client, d *schema.R
 	return d.Set("static_route", out)
 }
 
-// --- Static routes (IPv6) --------------------------------------------------
-
 func staticRouteIPv6KeyOf(block map[string]interface{}) string {
 	return fmt.Sprintf("%s|%d|%s",
 		stringField(block, "destination_ip"),
@@ -406,7 +395,6 @@ func staticRouteIPv6From(block map[string]interface{}, elem cty.Value, current *
 func applyStaticRoutesIPv6(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	_, _, known := rawList(raw, "static_route_ipv6")
 	if !known {
-		// The list is not known yet; validation happens before apply.
 		return nil
 	}
 
@@ -504,8 +492,6 @@ func readStaticRoutesIPv6(ctx context.Context, client *synclayer.Client, d *sche
 	return d.Set("static_route_ipv6", out)
 }
 
-// --- Reserved IP addresses -------------------------------------------------
-
 func reservedIPKeyOf(block map[string]interface{}) string {
 	return strings.ToUpper(stringField(block, "mac_address"))
 }
@@ -517,7 +503,6 @@ func reservedIPKey(rule synclayer.ReservedIP) string {
 func applyReservedIPs(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	_, _, known := rawList(raw, "reserved_ip")
 	if !known {
-		// The list is not known yet; validation happens before apply.
 		return nil
 	}
 
@@ -606,8 +591,6 @@ func readReservedIPs(ctx context.Context, client *synclayer.Client, d *schema.Re
 	return d.Set("reserved_ip", out)
 }
 
-// --- Packet filtering ------------------------------------------------------
-
 func packetFilterKeyOf(block map[string]interface{}) string {
 	return fmt.Sprintf("%s/%d", stringField(block, "family"), intField(block, "priority"))
 }
@@ -667,7 +650,6 @@ func packetFilterFrom(block map[string]interface{}, elem cty.Value, current *syn
 func applyPacketFiltering(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	_, _, known := rawList(raw, "packet_filtering")
 	if !known {
-		// The list is not known yet; validation happens before apply.
 		return nil
 	}
 
@@ -766,8 +748,6 @@ func readPacketFiltering(ctx context.Context, client *synclayer.Client, d *schem
 	return d.Set("packet_filtering", out)
 }
 
-// --- Port triggering -------------------------------------------------------
-
 func stringOr(value, fallback string) string {
 	if value == "" {
 		return fallback
@@ -822,7 +802,6 @@ func portTriggeringFrom(block map[string]interface{}, elem cty.Value, current *s
 func applyPortTriggering(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	_, _, known := rawList(raw, "port_triggering")
 	if !known {
-		// The list is not known yet; validation happens before apply.
 		return nil
 	}
 
@@ -918,8 +897,6 @@ func readPortTriggering(ctx context.Context, client *synclayer.Client, d *schema
 	}
 	return d.Set("port_triggering", out)
 }
-
-// --- Preflight -------------------------------------------------------------
 
 // preflightConfigured checks every identity the configured lists rely on before
 // the first write. A duplicate or an occupied slot found after one section has

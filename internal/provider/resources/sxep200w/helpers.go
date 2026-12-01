@@ -82,8 +82,6 @@ func rawElement(raw cty.Value, name string, index int) cty.Value {
 	return elements[index]
 }
 
-// clientFromMeta extracts the configured device client from the provider
-// meta value.
 func clientFromMeta(meta interface{}) (*synclayer.Client, diag.Diagnostics) {
 	client, ok := meta.(*synclayer.Client)
 	if !ok || client == nil {

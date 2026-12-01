@@ -46,9 +46,8 @@ type wifiFake struct {
 	meshMode int
 	meshBand string
 
-	// failSSIDWrite and failMeshWrite make the respective endpoint reject
-	// writes, so tests can check what a half-finished write leaves behind.
-	failSSIDWrite bool
+	// failMeshWrite makes the mesh endpoint reject writes, so a test can check
+	// what a half-finished write leaves behind.
 	failMeshWrite bool
 
 	// events records the writes the fake accepted, in order, so tests can
@@ -116,8 +115,6 @@ func (f *wifiFake) handler() http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{"accessToken": f.token, "expiresIn": 1200})
 	})
 
-	// One SSID slot is served at 2.4g/0; the extra slot the restriction is about
-	// (5g/2) is served too, so the cleanup path can be exercised.
 	ssidHandler := func(w http.ResponseWriter, r *http.Request) {
 		if !f.auth(w, r) {
 			return
@@ -145,10 +142,6 @@ func (f *wifiFake) handler() http.Handler {
 				},
 			})
 		case http.MethodPut:
-			if f.failSSIDWrite {
-				http.Error(w, `{"error":{"code":1,"type":"internal","message":"simulated failure"}}`, http.StatusInternalServerError)
-				return
-			}
 			var body synclayer.WifiSSID
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -677,7 +670,6 @@ func TestWifiSSIDAccessControl(t *testing.T) {
 		}
 	}
 
-	// snapshot marks the start of a step's events.
 	snapshot := func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()

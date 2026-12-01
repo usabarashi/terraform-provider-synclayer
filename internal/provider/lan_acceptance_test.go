@@ -18,7 +18,6 @@ func TestLANReadOnlyFields(t *testing.T) {
 			t.Errorf("%s must be read-only (computed, not optional or required)", name)
 		}
 	}
-	// The DHCP fields are the manageable part.
 	for _, name := range []string{"lan_dhcp_active", "lan_dhcp_start_ip", "lan_dhcp_end_ip", "lan_dhcp_lease_time", "lan_dhcp_wins_server", "lan_dhcp_assignment"} {
 		field := r.Schema[name]
 		if !field.Computed || !field.Optional {

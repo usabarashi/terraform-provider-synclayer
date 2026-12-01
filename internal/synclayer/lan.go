@@ -5,7 +5,6 @@ import (
 	"net/http"
 )
 
-// LANDHCP is the DHCP server block of the LAN.
 type LANDHCP struct {
 	Active     bool   `json:"active"`
 	StartIP    string `json:"startIP"`
@@ -15,7 +14,6 @@ type LANDHCP struct {
 	Assignment string `json:"assignment"`
 }
 
-// LANIPv4 is the IPv4 half of the LAN settings.
 type LANIPv4 struct {
 	IPAddress string  `json:"ipAddress"`
 	Subnet    string  `json:"subnet"`
@@ -33,7 +31,6 @@ type LAN struct {
 	IPv6       map[string]any `json:"ipv6,omitempty"`
 }
 
-// GetLAN returns the LAN settings.
 func (c *Client) GetLAN(ctx context.Context) (*LAN, error) {
 	var lan LAN
 	if err := c.request(ctx, http.MethodGet, "/network/lan", nil, &lan); err != nil {
@@ -42,8 +39,6 @@ func (c *Client) GetLAN(ctx context.Context) (*LAN, error) {
 	return &lan, nil
 }
 
-// UpdateLAN writes the LAN settings.
-//
 // The whole object is replaced, so callers must replay the values they read for
 // everything they do not mean to change — including the LAN address itself
 // (verified on VER-01.06.05-EA: replaying the object leaves the address, the

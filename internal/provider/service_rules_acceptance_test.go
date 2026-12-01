@@ -161,7 +161,7 @@ resource "synclayer_sxep200w" "t" {
 				},
 			},
 			{
-				// An explicit empty list removes what this resource manages.
+				// Removing the block removes the rule this resource manages.
 				Config: `
 resource "synclayer_sxep200w" "t" {
 }`,
@@ -254,7 +254,7 @@ resource "synclayer_sxep200w" "t" {
 				},
 			},
 			{
-				// An explicit empty list removes what this resource manages.
+				// Removing the block removes the rule this resource manages.
 				Config: `
 resource "synclayer_sxep200w" "t" {
 }`,

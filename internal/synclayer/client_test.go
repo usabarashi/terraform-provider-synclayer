@@ -25,7 +25,6 @@ type fakeDevice struct {
 	nextID     int
 	rejectNext bool
 
-	// DDNS support
 	rejectNextDDNS bool
 	ddnsPasswords  []string // plaintext recovered from received PUT bodies
 	ddnsStored     string   // envelope stored by the device (returned on GET)
@@ -35,7 +34,6 @@ type fakeDevice struct {
 	ddnsHostname   string
 	ddnsURL        string
 
-	// WiFi support
 	wifiName        string
 	wifiPassword    string
 	wifiRadioActive bool

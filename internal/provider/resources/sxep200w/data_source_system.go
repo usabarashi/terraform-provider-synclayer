@@ -7,9 +7,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
-// NewSystemDataSource returns the read-only system data source. It stays
-// separate from the managed resource: data sources are not resources, and
-// reading the model, serial number and firmware version is useful on its own.
+// NewSystemDataSource returns the read-only system data source.
 func NewSystemDataSource() *schema.Resource {
 	return &schema.Resource{
 		Description: "Reads static information about the device (model, serial number, firmware version).",

@@ -13,7 +13,6 @@ import (
 	"github.com/usabarashi/terraform-provider-synclayer/internal/synclayer"
 )
 
-// setValues writes a group of attributes, stopping at the first error.
 func setValues(d *schema.ResourceData, values map[string]interface{}) error {
 	for name, value := range values {
 		if err := d.Set(name, value); err != nil {
@@ -22,8 +21,6 @@ func setValues(d *schema.ResourceData, values map[string]interface{}) error {
 	}
 	return nil
 }
-
-// --- LAN -------------------------------------------------------------------
 
 func applyLAN(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	if !anyConfigured(raw,
@@ -80,8 +77,6 @@ func readLAN(ctx context.Context, client *synclayer.Client, d *schema.ResourceDa
 		"lan_dhcp_assignment":  current.IPv4.DHCP.Assignment,
 	})
 }
-
-// --- Network options and ALG ----------------------------------------------
 
 func applyNetworkOptions(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	optionNames := []string{
@@ -164,14 +159,8 @@ func applyNetworkOptions(ctx context.Context, client *synclayer.Client, d *schem
 			wanted[code] = true
 		}
 
-		if err := client.UpdateNetworkOption(ctx, *current); err != nil {
-			// Changing the management port restarts the device web service, so
-			// the write can come back as a dropped connection even though it
-			// was applied. A fresh read decides which happened.
-			after, readErr := client.GetNetworkOption(ctx)
-			if readErr != nil || after == nil || *after != *current {
-				return err
-			}
+		if err := updateNetworkOption(ctx, client, *current); err != nil {
+			return err
 		}
 
 		// The configured set is the complete set of enabled helpers: the device
@@ -182,12 +171,16 @@ func applyNetworkOptions(ctx context.Context, client *synclayer.Client, d *schem
 		return client.UpdateALG(ctx, entries)
 	}
 
-	if err := client.UpdateNetworkOption(ctx, *current); err != nil {
-		// Changing the management port restarts the device web service, so the
-		// write can come back as a dropped connection even though it was
-		// applied. A fresh read decides which happened.
+	return updateNetworkOption(ctx, client, *current)
+}
+
+// updateNetworkOption writes the options object, treating a dropped connection
+// as success when a fresh read shows the change landed: changing the management
+// port restarts the device web service and drops the connection that writes it.
+func updateNetworkOption(ctx context.Context, client *synclayer.Client, want synclayer.NetworkOption) error {
+	if err := client.UpdateNetworkOption(ctx, want); err != nil {
 		after, readErr := client.GetNetworkOption(ctx)
-		if readErr != nil || after == nil || *after != *current {
+		if readErr != nil || after == nil || *after != want {
 			return err
 		}
 	}
@@ -234,8 +227,6 @@ func algServiceCodes(entries []synclayer.ALGEntry) []string {
 	sort.Strings(codes)
 	return codes
 }
-
-// --- Firewall --------------------------------------------------------------
 
 func applyFirewall(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	if !anyConfigured(raw,
@@ -292,8 +283,6 @@ func readFirewall(ctx context.Context, client *synclayer.Client, d *schema.Resou
 	})
 }
 
-// --- UPnP ------------------------------------------------------------------
-
 func applyUPnP(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	if !anyConfigured(raw, "upnp_active", "upnp_interval", "upnp_ttl") {
 		return nil
@@ -329,8 +318,6 @@ func readUPnP(ctx context.Context, client *synclayer.Client, d *schema.ResourceD
 		"upnp_ttl":      current.TTL,
 	})
 }
-
-// --- DDNS ------------------------------------------------------------------
 
 func applyDDNS(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	if !anyConfigured(raw, "ddns_active", "ddns_provider_name", "ddns_username",
@@ -432,8 +419,6 @@ func ddnsProviderNames(ddns *synclayer.DDNS) string {
 	return strings.Join(names, ", ")
 }
 
-// --- DMZ -------------------------------------------------------------------
-
 func applyDMZ(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	if !anyConfigured(raw, "dmz_active", "dmz_destination", "dmz_subnet") {
 		return nil
@@ -487,8 +472,6 @@ func readDMZ(ctx context.Context, client *synclayer.Client, d *schema.ResourceDa
 	}
 	return d.Set("dmz_subnet", dmz.Subnet)
 }
-
-// --- Eco mode --------------------------------------------------------------
 
 func applyEcoMode(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	if !anyConfigured(raw, "eco_mode_active", "eco_mode_type", "eco_mode_schedule_enabled",
@@ -563,8 +546,6 @@ func readEcoMode(ctx context.Context, client *synclayer.Client, d *schema.Resour
 		"eco_mode_end_time":         current.EndTime,
 	})
 }
-
-// --- Date and time ---------------------------------------------------------
 
 func applyDateTime(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
 	if !anyConfigured(raw, "datetime_ntp_active", "datetime_ntp_servers", "datetime_time_zone",
