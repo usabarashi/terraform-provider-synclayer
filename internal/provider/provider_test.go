@@ -73,7 +73,7 @@ func TestUnifiedResourceSchema(t *testing.T) {
 
 // importStateID returns the id the resource holds in state, so an import test
 // compares the imported object with the one the previous step created. The
-// provider keeps the id it was given, and Create records the device base URL.
+// provider normalizes the id to the device base URL.
 func importStateID(s *terraform.State) (string, error) {
 	rs, ok := s.RootModule().Resources["synclayer_sxep200w.t"]
 	if !ok {

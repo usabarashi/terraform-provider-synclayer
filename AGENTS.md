@@ -78,10 +78,10 @@ gofmt -l .
 - The management API is **plain HTTP by design**. Do not report the missing TLS
   as a vulnerability; do report leaked secrets or tokens.
 - Preserve **plan/apply idempotency**. Singleton settings are `Optional` +
-  `Computed` and are written only when configured; use `CustomizeDiff` where a
-  value is recomputed. Lists are plain `Optional` blocks: removing an entry must
-  remove the device object (or stop managing a fixed slot), and entries the
-  configuration never named must be left alone.
+  `Computed` and are written only when configured and changed; use
+  `CustomizeDiff` where a value is recomputed. Lists are plain `Optional` blocks:
+  removing an entry must remove the device object (or disable a fixed slot),
+  and entries the configuration never named must be left alone.
 - Tests must not require a live device; use `httptest` fakes.
 
 ## Device API notes
