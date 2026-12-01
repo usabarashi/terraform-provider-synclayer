@@ -386,6 +386,16 @@ func TestPacketFilteringConflictDoesNotDeleteTheOldRule(t *testing.T) {
 		ProviderFactories: map[string]func() (*schema.Provider, error){
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
+		CheckDestroy: func(s *terraform.State) error {
+			rs, ok := s.RootModule().Resources["synclayer_sxep200w.t"]
+			if !ok {
+				return fmt.Errorf("the failed update left no resource in state")
+			}
+			if got := rs.Primary.Attributes["packet_filtering.0.priority"]; got != "10" {
+				return fmt.Errorf("state tracks priority %q after the refused move, want 10", got)
+			}
+			return nil
+		},
 		Steps: []resource.TestStep{
 			{
 				Config: `

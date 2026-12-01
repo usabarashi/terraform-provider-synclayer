@@ -58,7 +58,12 @@ func resourceCreate(ctx context.Context, d *schema.ResourceData, meta interface{
 	// that Terraform cannot track.
 	d.SetId(client.BaseURL())
 
-	if err := applyConfigured(ctx, client, d); err != nil {
+	if err := preflightSections(ctx, client, d); err != nil {
+		restoreLists(d)
+		return diag.FromErr(err)
+	}
+	if err := applySections(ctx, client, d); err != nil {
+		recoverState(ctx, client, d)
 		return diag.FromErr(err)
 	}
 	if err := readDevice(ctx, client, d); err != nil {
@@ -85,7 +90,12 @@ func resourceUpdate(ctx context.Context, d *schema.ResourceData, meta interface{
 		return diags
 	}
 
-	if err := applyConfigured(ctx, client, d); err != nil {
+	if err := preflightSections(ctx, client, d); err != nil {
+		restoreLists(d)
+		return diag.FromErr(err)
+	}
+	if err := applySections(ctx, client, d); err != nil {
+		recoverState(ctx, client, d)
 		return diag.FromErr(err)
 	}
 	if err := readDevice(ctx, client, d); err != nil {
@@ -101,20 +111,12 @@ func resourceDelete(_ context.Context, d *schema.ResourceData, _ interface{}) di
 	return nil
 }
 
-// applyConfigured writes the sections the raw configuration names, so an
+// applySections writes the sections the raw configuration names, so an
 // attribute the user left out is not mistaken for one the device happens to
 // report: absent attributes keep the device value, and a list holds exactly the
 // entries the configuration names.
-func applyConfigured(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) error {
+func applySections(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) error {
 	raw := d.GetRawConfig()
-
-	// Validate every configured list before the first write. A conflict found
-	// after one section has been applied would leave the device partly
-	// changed, and the caller would have no way to tell which half went
-	// through.
-	if err := preflightConfigured(ctx, client, d, raw); err != nil {
-		return err
-	}
 
 	// WiFi first: it is the section most likely to be reached while a
 	// management-port change is still settling (the port is written last).
@@ -223,18 +225,24 @@ func readDevice(ctx context.Context, client *synclayer.Client, d *schema.Resourc
 // read for static routes: interface_name is always empty for LAN routes and is
 // mandatory for WAN routes.
 func customizeDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	raw := d.GetRawConfig()
 	for _, name := range []string{"static_route", "static_route_ipv6"} {
-		if !d.NewValueKnown(name) {
+		elems, _, known := rawList(raw, name)
+		if !known {
 			continue
 		}
-		list, _ := d.Get(name).([]interface{})
-		for i, item := range list {
-			block, ok := item.(map[string]interface{})
-			if !ok {
+		for i, elem := range elems {
+			if !elem.IsKnown() || elem.IsNull() {
 				continue
 			}
-			iface, _ := block["interface"].(string)
-			ifName, _ := block["interface_name"].(string)
+			iface, _, ifaceKnown := rawString(elem, "interface")
+			if !ifaceKnown {
+				continue
+			}
+			ifName, _, nameKnown := rawString(elem, "interface_name")
+			if !nameKnown {
+				continue
+			}
 			if iface == "" {
 				iface = "lan"
 			}
@@ -250,4 +258,36 @@ func customizeDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) err
 		}
 	}
 	return nil
+}
+
+var managedListNames = []string{
+	"wifi_radio", "wifi_ssid", "port_forwarding", "static_route",
+	"static_route_ipv6", "reserved_ip", "packet_filtering", "port_triggering",
+}
+
+func preflightSections(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) error {
+	return preflightConfigured(ctx, client, d, d.GetRawConfig())
+}
+
+// restoreLists puts the ownership lists back to their prior state. A preflight
+// refusal or a failed apply must not leave the planned list in state: the next
+// refresh would treat entries that were never written as owned and overwrite
+// them on retry.
+func restoreLists(d *schema.ResourceData) {
+	for _, name := range managedListNames {
+		old, _ := d.GetChange(name)
+		if old == nil {
+			old = []interface{}{}
+		}
+		_ = d.Set(name, old)
+	}
+}
+
+// recoverState records what the device actually holds after a write fails part
+// way through. If the device cannot be read, the prior lists are restored
+// rather than leaving the planned entries behind as owned.
+func recoverState(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) {
+	if err := readDevice(ctx, client, d); err != nil {
+		restoreLists(d)
+	}
 }

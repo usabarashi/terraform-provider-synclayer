@@ -136,27 +136,9 @@ func applyNetworkOptions(ctx context.Context, client *synclayer.Client, d *schem
 	}
 
 	if algSet {
-		// Validate the helper list before writing the options: the options
-		// write can restart the web service, and an unknown code must not
-		// leave that half applied.
-		entries, err := client.ListALG(ctx)
+		entries, wanted, err := algSelection(ctx, client, d)
 		if err != nil {
 			return err
-		}
-		offered := make(map[string]bool, len(entries))
-		for _, entry := range entries {
-			offered[strings.ToUpper(entry.ServiceCode)] = true
-		}
-		wanted := make(map[string]bool, len(entries))
-		for _, v := range d.Get("network_option_alg_enabled").(*schema.Set).List() {
-			code := strings.ToUpper(v.(string))
-			// A code the device does not offer would be dropped by the write
-			// below, leaving a configuration that never converges, so it is
-			// refused instead.
-			if !offered[code] {
-				return fmt.Errorf("unknown ALG service code %q: this device offers %s", v.(string), algServiceCodes(entries))
-			}
-			wanted[code] = true
 		}
 
 		if err := updateNetworkOption(ctx, client, *current); err != nil {
@@ -186,6 +168,28 @@ func updateNetworkOption(ctx context.Context, client *synclayer.Client, want syn
 	}
 	return nil
 }
+func algSelection(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) ([]synclayer.ALGEntry, map[string]bool, error) {
+	entries, err := client.ListALG(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	offered := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		offered[strings.ToUpper(entry.ServiceCode)] = true
+	}
+	wanted := make(map[string]bool, len(entries))
+	for _, v := range d.Get("network_option_alg_enabled").(*schema.Set).List() {
+		code := strings.ToUpper(v.(string))
+		// A code the device does not offer would be dropped by the write,
+		// leaving a configuration that never converges, so it is refused.
+		if !offered[code] {
+			return nil, nil, fmt.Errorf("unknown ALG service code %q: this device offers %s", v.(string), algServiceCodes(entries))
+		}
+		wanted[code] = true
+	}
+	return entries, wanted, nil
+}
+
 func readNetworkOptions(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) error {
 	current, err := client.GetNetworkOption(ctx)
 	if err != nil {
@@ -361,13 +365,21 @@ func applyDDNS(ctx context.Context, client *synclayer.Client, d *schema.Resource
 		active = d.Get("ddns_active").(bool)
 	}
 
-	cfg := synclayer.DDNSConfiguration{
-		CurrentProvider: index,
-		Username:        d.Get("ddns_username").(string),
-		Password:        d.Get("ddns_password").(string),
-		Token:           d.Get("ddns_token").(string),
-		Hostname:        d.Get("ddns_hostname").(string),
-		URL:             url,
+	cfg := current.Configuration
+	cfg.CurrentProvider = index
+	cfg.URL = url
+	cfg.Password = ""
+	if set, _ := attrConfigured(raw, "ddns_username"); set {
+		cfg.Username = d.Get("ddns_username").(string)
+	}
+	if set, _ := attrConfigured(raw, "ddns_token"); set {
+		cfg.Token = d.Get("ddns_token").(string)
+	}
+	if set, _ := attrConfigured(raw, "ddns_hostname"); set {
+		cfg.Hostname = d.Get("ddns_hostname").(string)
+	}
+	if set, _ := attrConfigured(raw, "ddns_password"); set {
+		cfg.Password = d.Get("ddns_password").(string)
 	}
 	_, err = client.UpdateDDNS(ctx, active, cfg)
 	return err
@@ -433,16 +445,16 @@ func applyDMZ(ctx context.Context, client *synclayer.Client, d *schema.ResourceD
 	if set, _ := attrConfigured(raw, "dmz_active"); set {
 		active = d.Get("dmz_active").(bool)
 	}
-	destination := d.Get("dmz_destination").(string)
-	if destination == "" {
-		destination = current.Destination
+	destination := current.Destination
+	if set, _ := attrConfigured(raw, "dmz_destination"); set {
+		destination = d.Get("dmz_destination").(string)
 	}
 	if destination == "" {
 		destination = "0.0.0.0"
 	}
-	subnet := d.Get("dmz_subnet").(string)
-	if subnet == "" {
-		subnet = current.Subnet
+	subnet := current.Subnet
+	if set, _ := attrConfigured(raw, "dmz_subnet"); set {
+		subnet = d.Get("dmz_subnet").(string)
 	}
 	if subnet == "" {
 		subnet = "255.255.255.0"

@@ -119,6 +119,12 @@ func TestWifiGlobalPartialFailureKeepsState(t *testing.T) {
 		ProviderFactories: map[string]func() (*schema.Provider, error){
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
+		CheckDestroy: func(s *terraform.State) error {
+			if _, ok := s.RootModule().Resources["synclayer_sxep200w.t"]; !ok {
+				return fmt.Errorf("the failed create did not retain the resource in state")
+			}
+			return nil
+		},
 		Steps: []resource.TestStep{
 			{
 				Config: `

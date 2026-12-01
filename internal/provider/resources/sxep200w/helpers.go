@@ -120,3 +120,24 @@ func collectKeys(blocks []map[string]interface{}, key func(map[string]interface{
 	}
 	return keys, nil
 }
+
+func rawString(raw cty.Value, name string) (value string, configured, known bool) {
+	if !raw.IsKnown() {
+		return "", false, false
+	}
+	if raw.IsNull() {
+		return "", false, true
+	}
+	if !raw.Type().IsObjectType() {
+		return "", false, false
+	}
+	attr := raw.GetAttr(name)
+	if !attr.IsKnown() {
+		return "", false, false
+	}
+	if attr.IsNull() {
+		return "", false, true
+	}
+	v := attr.AsString()
+	return v, v != "", true
+}

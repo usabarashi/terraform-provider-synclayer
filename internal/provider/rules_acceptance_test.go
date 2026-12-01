@@ -34,6 +34,7 @@ type rulesFake struct {
 	routes       []synclayer.StaticRoute
 	reservations []synclayer.ReservedIP
 	upnp         synclayer.UPnP
+	ddns         synclayer.DDNS
 
 	events []string
 }
@@ -318,13 +319,41 @@ func (f *rulesFake) handler() http.Handler {
 		}
 	})
 
+	mux.HandleFunc("/api/v1/service/ddns", func(w http.ResponseWriter, r *http.Request) {
+		if !f.auth(w, r) {
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(f.ddns)
+		case http.MethodPut:
+			var body synclayer.DDNS
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			f.ddns.Active = body.Active
+			f.ddns.Configuration = body.Configuration
+			f.ddns.Result = body.Result
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	})
+
 	// Any endpoint this fake does not model answers as an empty device.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = w.Write([]byte("null"))
 			return
 		}
-		_, _ = w.Write([]byte("{}"))
+		f.mu.Lock()
+		f.events = append(f.events, "unexpected_write "+r.Method+" "+r.URL.Path)
+		f.mu.Unlock()
+		http.Error(w, "unexpected write: "+r.Method+" "+r.URL.Path, http.StatusInternalServerError)
 	})
 
 	return mux
@@ -455,6 +484,27 @@ resource "synclayer_sxep200w" "t" {
 					}
 					if f.routes[0].Interface != 1 || f.routes[0].IfName != "veip0.1" {
 						return fmt.Errorf("route = %+v", f.routes[0])
+					}
+					return nil
+				},
+			},
+			{
+				// A change to another section must not rewrite an unchanged
+				// route: the firmware re-creates it under a new id.
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+  static_route {
+    destination_ip = "10.0.0.0"
+    subnet         = "255.0.0.0"
+    gateway        = "192.168.0.1"
+    interface      = "wan"
+    interface_name = "veip0.1"
+  }
+}`,
+				Check: func(_ *terraform.State) error {
+					if n := f.eventCount("route_update"); n != 0 {
+						return fmt.Errorf("the unchanged route was rewritten: route_update = %d", n)
 					}
 					return nil
 				},
@@ -816,5 +866,115 @@ resource "synclayer_sxep200w" "t" {
 		if e == "pf_create" || e == "pf_update" || e == "pf_delete" {
 			t.Errorf("port forwarding was written before the later conflict was found: %v", f.events)
 		}
+	}
+}
+
+func (f *rulesFake) eventCount(name string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, e := range f.events {
+		if e == name {
+			n++
+		}
+	}
+	return n
+}
+
+func TestDDNSPreservesUnconfiguredFields(t *testing.T) {
+	f := newRulesFake()
+	f.ddns = synclayer.DDNS{
+		Active: false,
+		SupportingProvider: []synclayer.DDNSProvider{
+			{Name: "DynDNS", URL: "https://members.dyndns.org/nic/update"},
+		},
+		Configuration: synclayer.DDNSConfiguration{
+			CurrentProvider: 0,
+			Username:        "user",
+			Token:           "token",
+			Hostname:        "host.example.test",
+			URL:             "https://members.dyndns.org/nic/update",
+		},
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	check := func(active bool, username string) resource.TestCheckFunc {
+		return func(_ *terraform.State) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			cfg := f.ddns.Configuration
+			if f.ddns.Active != active {
+				return fmt.Errorf("active = %v, want %v", f.ddns.Active, active)
+			}
+			if cfg.Username != username || cfg.Token != "token" || cfg.Hostname != "host.example.test" {
+				return fmt.Errorf("account fields = %+v, want username %q with token and hostname preserved", cfg, username)
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  ddns_active = true
+}`,
+				Check: check(true, "user"),
+			},
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  ddns_active   = true
+  ddns_username = "newuser"
+}`,
+				Check: check(true, "newuser"),
+			},
+		},
+	})
+}
+
+// TestUnmanagedCollectionIsNotReadDuringOtherWrites covers a WPS/UPnP-only
+// update on a device whose reservation list happens to contain duplicate
+// identities. The resource does not manage that list, so it must not read or
+// validate it, let alone fail the update after writing another section.
+func TestUnmanagedCollectionIsNotReadDuringOtherWrites(t *testing.T) {
+	f := newRulesFake()
+	f.reservations = []synclayer.ReservedIP{
+		{ID: 1, MacAddress: "AA:BB:CC:DD:EE:FF", IPAddress: "192.168.0.20"},
+		{ID: 2, MacAddress: "AA:BB:CC:DD:EE:FF", IPAddress: "192.168.0.21"},
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+}`,
+				Check: resource.TestCheckResourceAttr("synclayer_sxep200w.t", "upnp_active", "true"),
+			},
+		},
+	})
+
+	if len(f.reservations) != 2 {
+		t.Errorf("the unmanaged reservations were changed: %+v", f.reservations)
 	}
 }

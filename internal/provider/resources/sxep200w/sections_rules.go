@@ -38,6 +38,11 @@ func mapsOf(v interface{}) []map[string]interface{} {
 	return out
 }
 
+func priorItems(d *schema.ResourceData, name string) []map[string]interface{} {
+	old, _ := d.GetChange(name)
+	return mapsOf(old)
+}
+
 type portForwardKey struct {
 	protocol   string
 	ipAddress  string
@@ -96,8 +101,10 @@ func applyPortForwarding(ctx context.Context, client *synclayer.Client, d *schem
 	}
 
 	desired := mapsOf(d.Get("port_forwarding"))
-	old, _ := d.GetChange("port_forwarding")
-	oldItems := mapsOf(old)
+	oldItems := priorItems(d, "port_forwarding")
+	if len(desired) == 0 && len(oldItems) == 0 {
+		return nil
+	}
 
 	current, err := client.ListPortForwarding(ctx)
 	if err != nil {
@@ -202,6 +209,15 @@ func staticRouteKey(route synclayer.StaticRoute) string {
 	return fmt.Sprintf("%s|%s|%s", route.DestinationIP, route.Subnet, route.Gateway)
 }
 
+func staticRouteChanged(current, want synclayer.StaticRoute) bool {
+	if current.Active != want.Active || current.DestinationIP != want.DestinationIP ||
+		current.Subnet != want.Subnet || current.Gateway != want.Gateway ||
+		current.Interface != want.Interface {
+		return true
+	}
+	return want.Interface != 0 && current.IfName != want.IfName
+}
+
 func staticRouteFrom(block map[string]interface{}, elem cty.Value, current *synclayer.StaticRoute) (synclayer.StaticRoute, error) {
 	route := synclayer.StaticRoute{
 		Active:        true,
@@ -247,8 +263,10 @@ func applyStaticRoutes(ctx context.Context, client *synclayer.Client, d *schema.
 	}
 
 	desired := mapsOf(d.Get("static_route"))
-	old, _ := d.GetChange("static_route")
-	oldItems := mapsOf(old)
+	oldItems := priorItems(d, "static_route")
+	if len(desired) == 0 && len(oldItems) == 0 {
+		return nil
+	}
 
 	current, err := client.ListStaticRoutes(ctx)
 	if err != nil {
@@ -277,8 +295,9 @@ func applyStaticRoutes(ctx context.Context, client *synclayer.Client, d *schema.
 		}
 
 		if found {
-			// The firmware deletes and re-creates the route on update, under a
-			// new id; nothing needs to remember the old one.
+			if !staticRouteChanged(existing, route) {
+				continue
+			}
 			if _, err := client.UpdateStaticRoute(ctx, existing.ID, route); err != nil {
 				return err
 			}
@@ -354,6 +373,15 @@ func staticRouteIPv6Key(route synclayer.StaticRouteIPv6) string {
 	return fmt.Sprintf("%s|%d|%s", route.DestinationIP, route.PrefixLength, route.Gateway)
 }
 
+func staticRouteIPv6Changed(current, want synclayer.StaticRouteIPv6) bool {
+	if current.Active != want.Active || current.DestinationIP != want.DestinationIP ||
+		current.PrefixLength != want.PrefixLength || current.Gateway != want.Gateway ||
+		current.Interface != want.Interface {
+		return true
+	}
+	return want.Interface != 0 && current.IfName != want.IfName
+}
+
 func staticRouteIPv6From(block map[string]interface{}, elem cty.Value, current *synclayer.StaticRouteIPv6) (synclayer.StaticRouteIPv6, error) {
 	route := synclayer.StaticRouteIPv6{
 		Active:        true,
@@ -399,8 +427,10 @@ func applyStaticRoutesIPv6(ctx context.Context, client *synclayer.Client, d *sch
 	}
 
 	desired := mapsOf(d.Get("static_route_ipv6"))
-	old, _ := d.GetChange("static_route_ipv6")
-	oldItems := mapsOf(old)
+	oldItems := priorItems(d, "static_route_ipv6")
+	if len(desired) == 0 && len(oldItems) == 0 {
+		return nil
+	}
 
 	current, err := client.ListStaticRoutesIPv6(ctx)
 	if err != nil {
@@ -429,6 +459,9 @@ func applyStaticRoutesIPv6(ctx context.Context, client *synclayer.Client, d *sch
 		}
 
 		if found {
+			if !staticRouteIPv6Changed(existing, route) {
+				continue
+			}
 			if _, err := client.UpdateStaticRouteIPv6(ctx, existing.ID, route); err != nil {
 				return err
 			}
@@ -507,8 +540,10 @@ func applyReservedIPs(ctx context.Context, client *synclayer.Client, d *schema.R
 	}
 
 	desired := mapsOf(d.Get("reserved_ip"))
-	old, _ := d.GetChange("reserved_ip")
-	oldItems := mapsOf(old)
+	oldItems := priorItems(d, "reserved_ip")
+	if len(desired) == 0 && len(oldItems) == 0 {
+		return nil
+	}
 
 	current, err := client.ListReservedIPs(ctx)
 	if err != nil {
@@ -654,8 +689,10 @@ func applyPacketFiltering(ctx context.Context, client *synclayer.Client, d *sche
 	}
 
 	desired := mapsOf(d.Get("packet_filtering"))
-	old, _ := d.GetChange("packet_filtering")
-	oldItems := mapsOf(old)
+	oldItems := priorItems(d, "packet_filtering")
+	if len(desired) == 0 && len(oldItems) == 0 {
+		return nil
+	}
 
 	desiredKeys, err := collectKeys(desired, packetFilterKeyOf, "packet_filtering")
 	if err != nil {
@@ -806,8 +843,10 @@ func applyPortTriggering(ctx context.Context, client *synclayer.Client, d *schem
 	}
 
 	desiredBlocks := mapsOf(d.Get("port_triggering"))
-	old, _ := d.GetChange("port_triggering")
-	oldItems := mapsOf(old)
+	oldItems := priorItems(d, "port_triggering")
+	if len(desiredBlocks) == 0 && len(oldItems) == 0 {
+		return nil
+	}
 
 	current, err := client.ListPortTriggeringRules(ctx)
 	if err != nil {
@@ -945,6 +984,11 @@ func preflightConfigured(ctx context.Context, client *synclayer.Client, d *schem
 			return err
 		}
 	}
+	if set, _ := attrConfigured(raw, "network_option_alg_enabled"); set {
+		if _, _, err := algSelection(ctx, client, d); err != nil {
+			return err
+		}
+	}
 	return preflightWifi(d, raw)
 }
 
@@ -959,8 +1003,9 @@ func preflightList[T any](
 	what string,
 ) error {
 	desired := mapsOf(d.Get(name))
-	_, configured, known := rawList(raw, name)
-	if !known || (!configured && len(desired) == 0) {
+	prior := priorItems(d, name)
+	_, _, known := rawList(raw, name)
+	if !known || (len(desired) == 0 && len(prior) == 0) {
 		return nil
 	}
 	if _, err := collectKeys(desired, blockKey, name); err != nil {

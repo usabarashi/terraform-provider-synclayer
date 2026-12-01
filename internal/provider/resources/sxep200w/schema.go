@@ -195,6 +195,7 @@ func deviceSchema() map[string]*schema.Schema {
 		"ddns_token": {
 			Type:        schema.TypeString,
 			Optional:    true,
+			Computed:    true,
 			Sensitive:   true,
 			Description: "Account token, when the provider uses token authentication.",
 		},

@@ -404,7 +404,10 @@ func (f *wifiFake) handler() http.Handler {
 			_, _ = w.Write([]byte("null"))
 			return
 		}
-		_, _ = w.Write([]byte("{}"))
+		f.mu.Lock()
+		f.events = append(f.events, "unexpected_write "+r.Method+" "+r.URL.Path)
+		f.mu.Unlock()
+		http.Error(w, "unexpected write: "+r.Method+" "+r.URL.Path, http.StatusInternalServerError)
 	})
 
 	return mux
@@ -501,7 +504,23 @@ resource "synclayer_sxep200w" "t" {
 				Config: `
 resource "synclayer_sxep200w" "t" {
 }`,
-				Check: checkState("second", true, true, 70),
+				Check: resource.ComposeTestCheckFunc(
+					checkState("second", true, true, 70),
+					func(_ *terraform.State) error {
+						f.mu.Lock()
+						defer f.mu.Unlock()
+						n := 0
+						for _, e := range f.events {
+							if strings.HasPrefix(e, "ssid_put:") {
+								n++
+							}
+						}
+						if n != 3 {
+							return fmt.Errorf("removing the block wrote the SSID: ssid_put = %d", n)
+						}
+						return nil
+					},
+				),
 			},
 		},
 	})

@@ -75,6 +75,7 @@ variable "wifi_password" {
   left untouched.
 - **WiFi radios and SSID slots** cannot be created or deleted. Removing one from
   the configuration stops managing it and leaves the device's slot as it is.
+  Set the slot's `active = false` before removing the block to disable it.
 - **Destroying the resource** removes it from Terraform state and does not
   change the device. A whole-device resource has no neutral value to write
   back, and resetting settings on destroy is not something a single
@@ -142,6 +143,11 @@ provider reaches the device on, so they are changed in the device web UI.
   this SSID. This is the complete set: an address held by the device but omitted
   here is removed.
 - `client_limit` (Number, Optional) Maximum number of clients on this SSID.
+
+> Changing `access_control_allow` and the rule list together can briefly deny a
+> wireless client, including the one running Terraform. The device updates the
+> mode and the list separately; use a wired management connection for that
+> change.
 
 `mac_address` (BSSID) and `ssid_type` are read-only. `wifi_global_wps_pin` is
 read-only.

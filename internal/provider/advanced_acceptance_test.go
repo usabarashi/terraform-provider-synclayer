@@ -677,19 +677,18 @@ func (f *advancedFake) handler() http.Handler {
 	// Any endpoint this fake does not model answers as an empty device: the
 	// unified resource reads every section, so a test that targets one page
 	// should not have to stub the rest.
-	mux.HandleFunc("/", f.emptyHandler())
-
-	return mux
-}
-
-func (f *advancedFake) emptyHandler() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = w.Write([]byte("null"))
 			return
 		}
-		_, _ = w.Write([]byte("{}"))
-	}
+		f.mu.Lock()
+		f.events = append(f.events, "unexpected_write "+r.Method+" "+r.URL.Path)
+		f.mu.Unlock()
+		http.Error(w, "unexpected write: "+r.Method+" "+r.URL.Path, http.StatusInternalServerError)
+	})
+
+	return mux
 }
 
 func (f *advancedFake) eventCount(name string) int {
@@ -961,6 +960,25 @@ resource "synclayer_sxep200w" "t" {
 				},
 			},
 			{
+				// A change to another section must not rewrite an unchanged
+				// route: the firmware re-creates it and changes its id.
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+  static_route_ipv6 {
+    destination_ip = "2001:db8:1::"
+    prefix_length  = 64
+    gateway        = "fe80::1"
+  }
+}`,
+				Check: func(_ *terraform.State) error {
+					if n := f.eventCount("route6_update"); n != 0 {
+						return fmt.Errorf("the unchanged route was rewritten: route6_update = %d", n)
+					}
+					return nil
+				},
+			},
+			{
 				// The update re-creates the route under a new id. The key on
 				// this side changes too (prefix length is part of it), so the
 				// old route is removed after the new one lands.
@@ -1050,5 +1068,42 @@ func TestStaticRouteIPv6PrefixLengthSchema(t *testing.T) {
 		if _, errs := validate(v, "prefix_length"); len(errs) == 0 {
 			t.Errorf("prefix_length %d should be refused", v)
 		}
+	}
+}
+
+// TestInvalidALGPreflightPreventsEarlierWrites covers a validation error found
+// in a section that is applied after the lists: it must be found before the
+// first list write, or a failed apply leaves a route behind.
+func TestInvalidALGPreflightPreventsEarlierWrites(t *testing.T) {
+	f := newAdvancedFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  static_route_ipv6 {
+    destination_ip = "2001:db8:1::"
+    prefix_length  = 64
+    gateway        = "fe80::1"
+  }
+  network_option_alg_enabled = ["ftpp"]
+}`,
+				ExpectError: regexp.MustCompile("unknown ALG service code"),
+			},
+		},
+	})
+
+	if n := f.eventCount("route6_create"); n != 0 {
+		t.Errorf("the route was written before the ALG check: route6_create = %d", n)
 	}
 }

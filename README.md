@@ -77,8 +77,10 @@ objects the device stores in lists (`wifi_radio`, `wifi_ssid`,
 Configure only what you want to manage: an unconfigured attribute keeps the
 value the device reports. Entries a list no longer names are removed from the
 device, while entries it never named (rules created in the web UI, the factory
-packet filter rules) are left untouched. Destroying the resource removes it from
-state and leaves the device as it is.
+packet filter rules) are left untouched. WiFi radio and SSID blocks are fixed
+slots: removing one stops managing it and leaves the slot as it is, so set
+`active = false` before removing the block if you want to disable it.
+Destroying the resource removes it from state and leaves the device as it is.
 
 ## Data sources
 
