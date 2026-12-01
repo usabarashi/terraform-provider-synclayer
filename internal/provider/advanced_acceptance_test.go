@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -51,10 +52,15 @@ type advancedFake struct {
 	// reads that identify a created one. triggerFailAfterCreate makes the read
 	// that follows a create fail once; triggerHideCreated makes those reads
 	// leave the created rule out.
-	triggerDecoy           bool
-	triggerFailAfterCreate bool
-	triggerListFails       int
-	triggerHideCreated     bool
+	failAccessControlCreate     bool
+	injectAccessControlConflict bool
+	failPortTriggeringCreate    bool
+	acGets                      int
+	acConflictAt                int
+	triggerDecoy                bool
+	triggerFailAfterCreate      bool
+	triggerListFails            int
+	triggerHideCreated          bool
 
 	// eco and date are the device's management settings. The device answers an
 	// eco write asynchronously, so ecoPending holds a change that only becomes
@@ -334,6 +340,13 @@ func (f *advancedFake) handler() http.Handler {
 			http.Error(w, "unsupported filter", http.StatusBadRequest)
 			return
 		}
+		f.acGets++
+		if f.acConflictAt > 0 && f.acGets == f.acConflictAt {
+			f.acRules[family] = append(f.acRules[family], synclayer.AccessControlRule{
+				Index: 20, Active: true, Description: "someone else", FilterType: "deny", Protocol: "tcp",
+			})
+			f.acConflictAt = 0
+		}
 		rules := f.acRules[family]
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			family: map[string]any{"active": true, "maxRules": 32, "rules": rules},
@@ -377,7 +390,17 @@ func (f *advancedFake) handler() http.Handler {
 				_ = json.NewEncoder(w).Encode(map[string]any{})
 				return
 			}
+			if f.injectAccessControlConflict {
+				rule.Description = "someone else"
+			}
 			drop(rule.Index)
+			if f.injectAccessControlConflict {
+				f.acRules[family] = append(f.acRules[family], rule)
+			}
+			if f.failAccessControlCreate {
+				http.Error(w, `{"error":{"code":500,"type":"internal_error","message":"simulated access control failure"}}`, http.StatusInternalServerError)
+				return
+			}
 			f.acRules[family] = append(f.acRules[family], rule)
 			f.events = append(f.events, "access_control_create")
 			_ = json.NewEncoder(w).Encode(map[string]any{})
@@ -435,6 +458,10 @@ func (f *advancedFake) handler() http.Handler {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"rules": rules, "active": true, "maxRules": 10})
 		case http.MethodPost:
+			if f.failPortTriggeringCreate {
+				http.Error(w, `{"error":{"code":500,"type":"internal_error","message":"simulated port triggering failure"}}`, http.StatusInternalServerError)
+				return
+			}
 			var rule synclayer.PortTriggeringRule
 			if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -1168,4 +1195,223 @@ resource "synclayer_sxep200w" "t" {
 			},
 		},
 	})
+}
+
+// TestPacketFilterCreateConflictIsNotAdopted covers a conflict between
+// preflight and POST: another writer takes the priority after preflight, the
+// create fails, and recovery must not record that key as owned.
+func TestPacketFilterCreateConflictIsNotAdopted(t *testing.T) {
+	f := newAdvancedFake()
+	f.failAccessControlCreate = true
+	f.injectAccessControlConflict = true
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	config := `
+data "synclayer_sxep200w_system" "state_guard" {}
+
+resource "synclayer_sxep200w" "t" {
+  packet_filtering {
+    family      = "ipv4"
+    priority    = 20
+    filter_type = "deny"
+    protocol    = "udp"
+    description = "managed"
+  }
+}`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		CheckDestroy: func(s *terraform.State) error {
+			rs, ok := s.RootModule().Resources["synclayer_sxep200w.t"]
+			if !ok {
+				return fmt.Errorf("the failed create left no resource in state")
+			}
+			if got := rs.Primary.Attributes["packet_filtering.#"]; got != "" && got != "0" {
+				return fmt.Errorf("the conflicting rule was adopted into state: packet_filtering.# = %s", got)
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config:      config,
+				ExpectError: regexp.MustCompile("simulated access control failure"),
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failAccessControlCreate = false
+					f.injectAccessControlConflict = false
+					f.mu.Unlock()
+				},
+				Config:      config,
+				ExpectError: regexp.MustCompile("already used"),
+			},
+		},
+	})
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var external *synclayer.AccessControlRule
+	for i := range f.acRules["ipv4"] {
+		if f.acRules["ipv4"][i].Index == 20 {
+			external = &f.acRules["ipv4"][i]
+		}
+	}
+	if external == nil || external.Description != "someone else" {
+		t.Errorf("the external rule was disturbed: %+v", f.acRules["ipv4"])
+	}
+	for _, e := range f.events {
+		if e == "access_control_create" || e == "access_control_update" || e == "access_control_delete" {
+			t.Errorf("the conflicting priority was written: %v", f.events)
+		}
+	}
+}
+
+// TestSuccessfulPacketFilterCreateSurvivesLaterFailure keeps a confirmed
+// create in recovery: a later section failure must not make the retry see the
+// rule as externally owned.
+func TestSuccessfulPacketFilterCreateSurvivesLaterFailure(t *testing.T) {
+	f := newAdvancedFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+}`,
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failPortTriggeringCreate = true
+					f.mu.Unlock()
+				},
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+  packet_filtering {
+    family      = "ipv4"
+    priority    = 20
+    filter_type = "deny"
+    protocol    = "udp"
+    description = "managed"
+  }
+  port_triggering {
+    triggered_start_range = 1
+    triggered_end_range   = 1
+    forwarded_start_range = 2
+    forwarded_end_range   = 2
+  }
+}`,
+				ExpectError: regexp.MustCompile("simulated port triggering failure"),
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failPortTriggeringCreate = false
+					f.mu.Unlock()
+				},
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+  packet_filtering {
+    family      = "ipv4"
+    priority    = 20
+    filter_type = "deny"
+    protocol    = "udp"
+    description = "managed"
+  }
+}`,
+				Check: resource.TestCheckResourceAttr("synclayer_sxep200w.t", "packet_filtering.0.priority", "20"),
+			},
+		},
+	})
+}
+
+// TestPacketFilterApplyRaceDoesNotDeleteOldRule calls the update path directly
+// with a conflict that only appears on the apply-time read (preflight sees the
+// replacement priority free). The old rule must not be deleted before the
+// conflict is refused.
+func TestPacketFilterApplyRaceDoesNotDeleteOldRule(t *testing.T) {
+	f := newAdvancedFake()
+	f.acRules["ipv4"] = append(f.acRules["ipv4"], synclayer.AccessControlRule{
+		Index: 10, Active: true, Description: "managed", FilterType: "deny", Protocol: "udp",
+	})
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	client, err := synclayer.NewClient(synclayer.Config{BaseURL: srv.URL, Username: "admin", Password: "s3cret"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ctx := context.Background()
+	if err := client.Login(ctx); err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+
+	r := New().ResourcesMap["synclayer_sxep200w"]
+	prior := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"packet_filtering": []interface{}{map[string]interface{}{
+			"family": "ipv4", "priority": 10, "filter_type": "deny", "protocol": "udp", "description": "managed",
+		}},
+	})
+	prior.SetId("device")
+	priorState := prior.State()
+
+	cfg := terraform.NewResourceConfigRaw(map[string]interface{}{
+		"packet_filtering": []interface{}{map[string]interface{}{
+			"family": "ipv4", "priority": 20, "filter_type": "deny", "protocol": "udp", "description": "managed",
+		}},
+	})
+	diff, err := r.Diff(ctx, priorState, cfg, nil)
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	if diff == nil {
+		t.Fatal("Diff returned nil")
+	}
+
+	f.mu.Lock()
+	f.acGets = 0
+	f.acConflictAt = 2
+	f.mu.Unlock()
+
+	_, diags := r.Apply(ctx, priorState, diff, client)
+	if !diags.HasError() {
+		t.Fatal("expected the apply-time conflict to be refused")
+	}
+	if got := fmt.Sprint(diags); !strings.Contains(got, "already used") {
+		t.Fatalf("unexpected diagnostics: %s", got)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, rule := range f.acRules["ipv4"] {
+		if rule.Index == 10 {
+			for _, event := range f.events {
+				if event == "access_control_delete" {
+					t.Fatalf("the old rule was deleted before the conflict was refused: %v", f.events)
+				}
+			}
+			return
+		}
+	}
+	t.Fatalf("the old rule is missing: %+v", f.acRules["ipv4"])
 }

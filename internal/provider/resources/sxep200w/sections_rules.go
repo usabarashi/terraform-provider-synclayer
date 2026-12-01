@@ -99,7 +99,7 @@ func portForwardingRule(block map[string]interface{}, current *synclayer.PortFor
 	return rule
 }
 
-func applyPortForwarding(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyPortForwarding(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, reconciled map[string]bool) error {
 	if !d.IsNewResource() && !d.HasChange("port_forwarding") {
 		return nil
 	}
@@ -145,17 +145,17 @@ func applyPortForwarding(ctx context.Context, client *synclayer.Client, d *schem
 		}
 
 		if found {
-			if portForwardingRuleEqual(existing, rule) {
-				continue
-			}
-			if err := client.UpdatePortForwarding(ctx, existing.ID, rule); err != nil {
-				return err
+			if !portForwardingRuleEqual(existing, rule) {
+				if err := client.UpdatePortForwarding(ctx, existing.ID, rule); err != nil {
+					return err
+				}
 			}
 		} else {
 			if _, err := client.CreatePortForwarding(ctx, rule); err != nil {
 				return err
 			}
 		}
+		markReconciled(reconciled, "port_forwarding", key)
 	}
 
 	for _, block := range oldItems {
@@ -267,7 +267,7 @@ func staticRouteFrom(block map[string]interface{}, elem cty.Value, current *sync
 	return route, nil
 }
 
-func applyStaticRoutes(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyStaticRoutes(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, reconciled map[string]bool) error {
 	if !d.IsNewResource() && !d.HasChange("static_route") {
 		return nil
 	}
@@ -309,17 +309,17 @@ func applyStaticRoutes(ctx context.Context, client *synclayer.Client, d *schema.
 		}
 
 		if found {
-			if !staticRouteChanged(existing, route) {
-				continue
-			}
-			if _, err := client.UpdateStaticRoute(ctx, existing.ID, route); err != nil {
-				return err
+			if staticRouteChanged(existing, route) {
+				if _, err := client.UpdateStaticRoute(ctx, existing.ID, route); err != nil {
+					return err
+				}
 			}
 		} else {
 			if _, err := client.CreateStaticRoute(ctx, route); err != nil {
 				return err
 			}
 		}
+		markReconciled(reconciled, "static_route", key)
 	}
 
 	for _, block := range oldItems {
@@ -434,7 +434,7 @@ func staticRouteIPv6From(block map[string]interface{}, elem cty.Value, current *
 	return route, nil
 }
 
-func applyStaticRoutesIPv6(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyStaticRoutesIPv6(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, reconciled map[string]bool) error {
 	if !d.IsNewResource() && !d.HasChange("static_route_ipv6") {
 		return nil
 	}
@@ -476,17 +476,17 @@ func applyStaticRoutesIPv6(ctx context.Context, client *synclayer.Client, d *sch
 		}
 
 		if found {
-			if !staticRouteIPv6Changed(existing, route) {
-				continue
-			}
-			if _, err := client.UpdateStaticRouteIPv6(ctx, existing.ID, route); err != nil {
-				return err
+			if staticRouteIPv6Changed(existing, route) {
+				if _, err := client.UpdateStaticRouteIPv6(ctx, existing.ID, route); err != nil {
+					return err
+				}
 			}
 		} else {
 			if _, err := client.CreateStaticRouteIPv6(ctx, route); err != nil {
 				return err
 			}
 		}
+		markReconciled(reconciled, "static_route_ipv6", key)
 	}
 
 	for _, block := range oldItems {
@@ -554,7 +554,7 @@ func reservedIPEqual(a, b synclayer.ReservedIP) bool {
 	return strings.EqualFold(a.MacAddress, b.MacAddress) && a.IPAddress == b.IPAddress && a.DeviceName == b.DeviceName
 }
 
-func applyReservedIPs(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyReservedIPs(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, reconciled map[string]bool) error {
 	if !d.IsNewResource() && !d.HasChange("reserved_ip") {
 		return nil
 	}
@@ -596,17 +596,17 @@ func applyReservedIPs(ctx context.Context, client *synclayer.Client, d *schema.R
 			if set, _ := attrConfigured(rawElement(raw, "reserved_ip", i), "device_name"); !set {
 				rule.DeviceName = existing.DeviceName
 			}
-			if reservedIPEqual(existing, rule) {
-				continue
-			}
-			if err := client.UpdateReservedIP(ctx, existing.ID, rule); err != nil {
-				return err
+			if !reservedIPEqual(existing, rule) {
+				if err := client.UpdateReservedIP(ctx, existing.ID, rule); err != nil {
+					return err
+				}
 			}
 		} else {
 			if _, err := client.CreateReservedIP(ctx, rule); err != nil {
 				return err
 			}
 		}
+		markReconciled(reconciled, "reserved_ip", key)
 	}
 
 	for _, block := range oldItems {
@@ -715,7 +715,7 @@ func packetFilterFrom(block map[string]interface{}, elem cty.Value, current *syn
 	return rule
 }
 
-func applyPacketFiltering(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyPacketFiltering(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, reconciled map[string]bool) error {
 	if !d.IsNewResource() && !d.HasChange("packet_filtering") {
 		return nil
 	}
@@ -739,6 +739,11 @@ func applyPacketFiltering(ctx context.Context, client *synclayer.Client, d *sche
 	// must not leave the old priority deleted.
 	existingByKey, err := packetFilteringExisting(ctx, client, d)
 	if err != nil {
+		return err
+	}
+
+	priorKeys := packetFilteringPriorKeys(d)
+	if err := validatePacketFilterOwnership(desired, existingByKey, priorKeys); err != nil {
 		return err
 	}
 
@@ -771,17 +776,20 @@ func applyPacketFiltering(ctx context.Context, client *synclayer.Client, d *sche
 
 		rule := packetFilterFrom(block, rawElement(raw, "packet_filtering", i), current)
 		if current != nil {
-			if accessControlRuleEqual(*current, rule) {
-				continue
+			if !priorKeys[key] {
+				return fmt.Errorf("packet filter priority %d in %s is already used (by a rule described as %q): choose another priority, or remove the existing rule in the device web UI first; the provider only updates packet filter rules already tracked in its state", priority, family, current.Description)
 			}
-			if err := client.UpdateAccessControlRule(ctx, family, priority, rule); err != nil {
-				return err
+			if !accessControlRuleEqual(*current, rule) {
+				if err := client.UpdateAccessControlRule(ctx, family, priority, rule); err != nil {
+					return err
+				}
 			}
 		} else {
 			if err := client.CreateAccessControlRule(ctx, family, rule); err != nil {
 				return err
 			}
 		}
+		markReconciled(reconciled, "packet_filtering", key)
 	}
 	return nil
 }
@@ -875,7 +883,7 @@ func portTriggeringFrom(block map[string]interface{}, elem cty.Value, current *s
 	return rule
 }
 
-func applyPortTriggering(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyPortTriggering(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, reconciled map[string]bool) error {
 	if !d.IsNewResource() && !d.HasChange("port_triggering") {
 		return nil
 	}
@@ -918,17 +926,15 @@ func applyPortTriggering(ctx context.Context, client *synclayer.Client, d *schem
 
 		if existing, found := byKey[key]; found {
 			rule := portTriggeringFrom(block, elem, &existing)
-			if rule == existing {
-				continue
+			if rule != existing {
+				if err := client.UpdatePortTriggeringRule(ctx, existing.ID, rule); err != nil {
+					return err
+				}
 			}
-			if err := client.UpdatePortTriggeringRule(ctx, existing.ID, rule); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, err := client.CreatePortTriggeringRule(ctx, want); err != nil {
+		} else if _, err := client.CreatePortTriggeringRule(ctx, want); err != nil {
 			return err
 		}
+		markReconciled(reconciled, "port_triggering", key)
 	}
 
 	for _, block := range oldItems {
@@ -1025,7 +1031,11 @@ func preflightConfigured(ctx context.Context, client *synclayer.Client, d *schem
 		return err
 	}
 	if _, configured, known := rawList(raw, "packet_filtering"); known && (configured || len(mapsOf(d.Get("packet_filtering"))) > 0) {
-		if _, err := packetFilteringExisting(ctx, client, d); err != nil {
+		existing, err := packetFilteringExisting(ctx, client, d)
+		if err != nil {
+			return err
+		}
+		if err := validatePacketFilterOwnership(mapsOf(d.Get("packet_filtering")), existing, packetFilteringPriorKeys(d)); err != nil {
 			return err
 		}
 	}
@@ -1073,16 +1083,12 @@ func packetFilteringPriorKeys(d *schema.ResourceData) map[string]bool {
 	return keys
 }
 
-// packetFilteringExisting resolves every desired priority without writing
-// anything. A priority occupied by a rule whose key is not tracked in state is
-// refused: the device would replace whatever sits there, and ownership here is
-// the key in state rather than proof of who created the current rule.
+// packetFilteringExisting resolves every desired priority without writing.
 func packetFilteringExisting(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) (map[string]*synclayer.AccessControlRule, error) {
 	desired := mapsOf(d.Get("packet_filtering"))
 	if _, err := collectKeys(desired, packetFilterKeyOf, "packet_filtering"); err != nil {
 		return nil, err
 	}
-	priorKeys := packetFilteringPriorKeys(d)
 	existingByKey := make(map[string]*synclayer.AccessControlRule, len(desired))
 	for _, block := range desired {
 		family := stringField(block, "family")
@@ -1092,10 +1098,19 @@ func packetFilteringExisting(ctx context.Context, client *synclayer.Client, d *s
 		if err != nil {
 			return nil, err
 		}
-		if existing != nil && !priorKeys[key] {
-			return nil, fmt.Errorf("packet filter priority %d in %s is already used (by a rule described as %q): choose another priority, or remove the existing rule in the device web UI first; the provider only updates packet filter rules already tracked in its state", priority, family, existing.Description)
-		}
 		existingByKey[key] = existing
 	}
 	return existingByKey, nil
+}
+
+func validatePacketFilterOwnership(desired []map[string]interface{}, existing map[string]*synclayer.AccessControlRule, priorKeys map[string]bool) error {
+	for _, block := range desired {
+		family := stringField(block, "family")
+		priority := intField(block, "priority")
+		key := packetFilterKeyOf(block)
+		if rule := existing[key]; rule != nil && !priorKeys[key] {
+			return fmt.Errorf("packet filter priority %d in %s is already used (by a rule described as %q): choose another priority, or remove the existing rule in the device web UI first; the provider only updates packet filter rules already tracked in its state", priority, family, rule.Description)
+		}
+	}
+	return nil
 }

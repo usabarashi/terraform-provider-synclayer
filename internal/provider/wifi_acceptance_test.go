@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -267,7 +268,7 @@ func (f *wifiFake) handler() http.Handler {
 			f.acRules = rules
 			f.acActive = body.Active
 			f.acAllow = body.Allow
-			f.events = append(f.events, fmt.Sprintf("access_control_put:rules=%d", len(rules)))
+			f.events = append(f.events, fmt.Sprintf("access_control_put:allow=%v rules=%d", body.Allow, len(rules)))
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		case http.MethodPost:
 			var body synclayer.WifiAccessControlRule
@@ -667,7 +668,7 @@ func TestWifiSSIDAccessControl(t *testing.T) {
 				return fmt.Errorf("%s missing from %v", marker, events)
 			}
 			for i, e := range events {
-				if !strings.HasPrefix(e, "rule_create:") && !strings.HasPrefix(e, "rule_delete:") {
+				if !strings.HasPrefix(e, "rule_create:") && !strings.HasPrefix(e, "rule_delete:") && !strings.HasPrefix(e, "access_control_put:") {
 					continue
 				}
 				if enable && i > at {
@@ -800,4 +801,62 @@ resource "synclayer_sxep200w" "t" {
 			},
 		},
 	})
+}
+
+func TestWifiSSIDRefusesModeChangeWhileActive(t *testing.T) {
+	f := newWifiFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	config := func(allow bool) string {
+		allowValue := "false"
+		if allow {
+			allowValue = "true"
+		}
+		return `
+resource "synclayer_sxep200w" "t" {
+  wifi_ssid {
+    band                 = "2.4g"
+    index                = 0
+    name                 = "initial"
+    access_control       = true
+    access_control_allow = ` + allowValue + `
+    access_control_rules = ["AA:BB:CC:DD:EE:01"]
+  }
+}`
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: config(true),
+			},
+			{
+				Config:      config(false),
+				ExpectError: regexp.MustCompile("refusing to change access_control_allow"),
+			},
+		},
+	})
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.acActive || !f.acAllow {
+		t.Errorf("the refused mode change altered the device: active=%v allow=%v", f.acActive, f.acAllow)
+	}
+	puts := 0
+	for _, e := range f.events {
+		if strings.HasPrefix(e, "ssid_put:") {
+			puts++
+		}
+	}
+	if puts != 1 {
+		t.Errorf("the refused mode change wrote the SSID: ssid_put = %d", puts)
+	}
 }

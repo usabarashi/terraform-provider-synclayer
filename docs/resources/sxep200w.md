@@ -143,10 +143,12 @@ provider reaches the device on, so they are changed in the device web UI.
   here is removed.
 - `client_limit` (Number, Optional) Maximum number of clients on this SSID.
 
-> Changing `access_control_allow` and the rule list together can briefly deny a
-> wireless client, including the one running Terraform. The device updates the
-> mode and the list separately; use a wired management connection for that
-> change.
+> Changing `access_control_allow` while access control is active is refused:
+> the device updates the mode and the rule list separately, so the client
+> running Terraform can be denied. Set `access_control = false`, apply, then
+> re-enable. Changing only the rule list while the mode stays the same is
+> allowed, but use a wired management connection if the change could remove the
+> client running Terraform.
 
 `mac_address` (BSSID) and `ssid_type` are read-only. `wifi_global_wps_pin` is
 read-only.
@@ -201,6 +203,12 @@ read-only.
 - `ddns_hostname` (String, Optional) Hostname to register.
 - `ddns_url` (String, Optional) Update URL. Omitted: the provider's default is
   used. Authoritative only for the `User Define` provider.
+
+> The password is write-only. If the device applies a change but the response is
+> lost, the provider cannot tell and keeps the last confirmed password. If
+> Terraform still plans the intended password change, retry it; if the plan is
+> empty, reset the password directly on the gateway, because applying an empty
+> plan will not send it.
 
 Read-only: `ddns_resolved_url`, `ddns_connection_status`, `ddns_ip_address`.
 

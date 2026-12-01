@@ -335,18 +335,18 @@ func readUPnP(ctx context.Context, client *synclayer.Client, d *schema.ResourceD
 	})
 }
 
-func applyDDNS(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyDDNS(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) (bool, error) {
 	if !sectionChanged(d, "ddns_active", "ddns_provider_name", "ddns_username", "ddns_password", "ddns_token", "ddns_hostname", "ddns_url") {
-		return nil
+		return false, nil
 	}
 	if !anyConfigured(raw, "ddns_active", "ddns_provider_name", "ddns_username",
 		"ddns_password", "ddns_token", "ddns_hostname", "ddns_url") {
-		return nil
+		return false, nil
 	}
 
 	current, err := client.GetDDNS(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	providerName := d.Get("ddns_provider_name").(string)
@@ -360,11 +360,11 @@ func applyDDNS(ctx context.Context, client *synclayer.Client, d *schema.Resource
 			}
 		}
 		if index < 0 {
-			return fmt.Errorf("unknown DDNS provider %q; the device supports %s", providerName, ddnsProviderNames(current))
+			return false, fmt.Errorf("unknown DDNS provider %q; the device supports %s", providerName, ddnsProviderNames(current))
 		}
 	}
 	if index < 0 || index >= len(current.SupportingProvider) {
-		return fmt.Errorf("the device reports DDNS provider index %d, which is outside its provider list", index)
+		return false, fmt.Errorf("the device reports DDNS provider index %d, which is outside its provider list", index)
 	}
 
 	// url is optional; when omitted the provider default is used. It is never
@@ -393,11 +393,15 @@ func applyDDNS(ctx context.Context, client *synclayer.Client, d *schema.Resource
 	if set, _ := attrConfigured(raw, "ddns_hostname"); set {
 		cfg.Hostname = d.Get("ddns_hostname").(string)
 	}
+	passwordConfigured := false
 	if set, _ := attrConfigured(raw, "ddns_password"); set {
 		cfg.Password = d.Get("ddns_password").(string)
+		passwordConfigured = true
 	}
-	_, err = client.UpdateDDNS(ctx, active, cfg)
-	return err
+	if _, err = client.UpdateDDNS(ctx, active, cfg); err != nil {
+		return false, err
+	}
+	return passwordConfigured, nil
 }
 
 func readDDNS(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) error {

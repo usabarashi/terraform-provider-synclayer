@@ -30,14 +30,14 @@ func wifiBandName(id int) string {
 	return "2.4g"
 }
 
-func applyWifi(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyWifi(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, reconciled map[string]bool) error {
 	if err := applyWifiGlobal(ctx, client, d, raw); err != nil {
 		return err
 	}
-	if err := applyWifiRadios(ctx, client, d, raw); err != nil {
+	if err := applyWifiRadios(ctx, client, d, raw, reconciled); err != nil {
 		return err
 	}
-	return applyWifiSSIDs(ctx, client, d, raw)
+	return applyWifiSSIDs(ctx, client, d, raw, reconciled)
 }
 
 func readWifi(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) error {
@@ -105,7 +105,7 @@ func readWifiGlobal(ctx context.Context, client *synclayer.Client, d *schema.Res
 	})
 }
 
-func applyWifiRadios(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyWifiRadios(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, reconciled map[string]bool) error {
 	if !d.IsNewResource() && !d.HasChange("wifi_radio") {
 		return nil
 	}
@@ -155,6 +155,7 @@ func applyWifiRadios(ctx context.Context, client *synclayer.Client, d *schema.Re
 		if err := client.UpdateWifiRadio(ctx, band, *current); err != nil {
 			return err
 		}
+		markReconciled(reconciled, "wifi_radio", bandName)
 	}
 
 	for _, block := range prior {
@@ -210,7 +211,7 @@ func readWifiRadios(ctx context.Context, client *synclayer.Client, d *schema.Res
 // it has not seen before. Rule names are not managed here.
 const accessControlRuleName = "Unknown Device"
 
-func applyWifiSSIDs(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+func applyWifiSSIDs(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, reconciled map[string]bool) error {
 	if !d.IsNewResource() && !d.HasChange("wifi_ssid") {
 		return nil
 	}
@@ -239,9 +240,10 @@ func applyWifiSSIDs(ctx context.Context, client *synclayer.Client, d *schema.Res
 		index := intField(block, "index")
 		key := fmt.Sprintf("%s/%d", bandName, index)
 		seen[key] = true
-		if err := applyWifiSSID(ctx, client, d, raw, i, band, index, block); err != nil {
+		if err := applyWifiSSID(ctx, client, d, raw, i, band, index, block, reconciled); err != nil {
 			return fmt.Errorf("SSID %s: %w", key, err)
 		}
+		markReconciled(reconciled, "wifi_ssid", key)
 	}
 
 	for _, block := range prior {
@@ -269,7 +271,7 @@ func applyWifiSSIDs(ctx context.Context, client *synclayer.Client, d *schema.Res
 	return nil
 }
 
-func applyWifiSSID(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, i, band, index int, block map[string]interface{}) error {
+func applyWifiSSID(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value, i, band, index int, block map[string]interface{}, reconciled map[string]bool) error {
 	current, err := client.GetWifiSSID(ctx, band, index)
 	if err != nil {
 		return err
@@ -334,26 +336,40 @@ func applyWifiSSID(ctx context.Context, client *synclayer.Client, d *schema.Reso
 	// moving: turning it on is written last, so the list it enforces is
 	// already registered, while turning it off is written first, so a run that
 	// removes its own address from the list keeps its access.
-	disableFirst := false
-	if set, _ := attrConfigured(elem, "access_control"); set && !current.AccessControl && filteringWasOn {
-		if err := client.UpdateWifiSSID(ctx, band, index, *current, password); err != nil {
-			return err
-		}
-		disableFirst = true
-	}
-
 	allowSet, _ := attrConfigured(elem, "access_control_allow")
 	rulesSet, _ := attrConfigured(elem, "access_control_rules")
+	var ac *synclayer.WifiAccessControl
 	if allowSet || rulesSet {
 		// Read first: the only faithful way to write this endpoint's rules is
 		// to replay the rules the device already holds, ids included.
-		ac, err := client.GetWifiAccessControl(ctx, band, index)
+		ac, err = client.GetWifiAccessControl(ctx, band, index)
 		if err != nil {
 			return err
 		}
 		if ac == nil {
 			return fmt.Errorf("the device does not report this SSID's access control list")
 		}
+	}
+	if allowSet && filteringWasOn {
+		turningOff := false
+		if set, _ := attrConfigured(elem, "access_control"); set && !current.AccessControl {
+			turningOff = true
+		}
+		if !turningOff && boolField(block, "access_control_allow") != ac.Allow {
+			return fmt.Errorf("refusing to change access_control_allow while access control is active: the device updates the mode and the rule list separately, so the client running Terraform can be denied; set access_control = false, apply, then re-enable")
+		}
+	}
+
+	disableFirst := false
+	if set, _ := attrConfigured(elem, "access_control"); set && !current.AccessControl && filteringWasOn {
+		if err := client.UpdateWifiSSID(ctx, band, index, *current, password); err != nil {
+			return err
+		}
+		markReconciled(reconciled, "wifi_ssid", fmt.Sprintf("%s/%d", wifiBandName(band), index))
+		disableFirst = true
+	}
+
+	if allowSet || rulesSet {
 		if rulesSet {
 			rules, _ := block["access_control_rules"].(*schema.Set)
 			if err := reconcileAccessControlRules(ctx, client, band, index, ac, rules); err != nil {
@@ -379,7 +395,10 @@ func applyWifiSSID(ctx context.Context, client *synclayer.Client, d *schema.Reso
 	}
 
 	if !disableFirst {
-		return client.UpdateWifiSSID(ctx, band, index, *current, password)
+		if err := client.UpdateWifiSSID(ctx, band, index, *current, password); err != nil {
+			return err
+		}
+		markReconciled(reconciled, "wifi_ssid", fmt.Sprintf("%s/%d", wifiBandName(band), index))
 	}
 	return nil
 }

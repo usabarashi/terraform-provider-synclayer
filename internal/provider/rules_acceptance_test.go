@@ -30,14 +30,15 @@ type rulesFake struct {
 	tokenSeq int
 	nextID   int
 
-	portForwards            []synclayer.PortForwardingRule
-	routes                  []synclayer.StaticRoute
-	reservations            []synclayer.ReservedIP
-	upnp                    synclayer.UPnP
-	failUPnPWrite           bool
-	failReservationDeleteID int
-	ddns                    synclayer.DDNS
-	ddnsPassword            string
+	portForwards             []synclayer.PortForwardingRule
+	routes                   []synclayer.StaticRoute
+	reservations             []synclayer.ReservedIP
+	upnp                     synclayer.UPnP
+	failUPnPWrite            bool
+	failPortForwardingCreate bool
+	failReservationDeleteID  int
+	ddns                     synclayer.DDNS
+	ddnsPassword             string
 
 	events []string
 }
@@ -94,6 +95,10 @@ func (f *rulesFake) handler() http.Handler {
 		case http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string]any{"rules": f.portForwards, "active": true, "maxRules": 32})
 		case http.MethodPost:
+			if f.failPortForwardingCreate {
+				http.Error(w, `{"error":{"code":500,"type":"internal_error","message":"simulated port forwarding failure"}}`, http.StatusInternalServerError)
+				return
+			}
 			var rule synclayer.PortForwardingRule
 			if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -1293,4 +1298,168 @@ func (f *rulesFake) eventCountLocked(name string) int {
 		}
 	}
 	return n
+}
+
+// TestSuccessfulDDNSWriteSurvivesLaterFailure keeps the confirmed password in
+// state: if the user then reverts the configuration, the old value must still
+// be written, because the device holds the new one.
+func TestSuccessfulDDNSWriteSurvivesLaterFailure(t *testing.T) {
+	f := newRulesFake()
+	f.ddns = synclayer.DDNS{
+		SupportingProvider: []synclayer.DDNSProvider{
+			{Name: "DynDNS", URL: "https://members.dyndns.org/nic/update"},
+		},
+		Configuration: synclayer.DDNSConfiguration{
+			CurrentProvider: 0,
+			Username:        "user",
+			Hostname:        "host.example.test",
+			URL:             "https://members.dyndns.org/nic/update",
+		},
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active        = true
+  ddns_active        = true
+  ddns_provider_name = "DynDNS"
+  ddns_username      = "user"
+  ddns_password      = "A"
+}`,
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failPortForwardingCreate = true
+					f.mu.Unlock()
+				},
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active        = true
+  ddns_active        = true
+  ddns_provider_name = "DynDNS"
+  ddns_username      = "user"
+  ddns_password      = "B"
+  port_forwarding {
+    service_type        = "SSH"
+    ip_address          = "192.168.0.10"
+    protocol            = "tcp"
+    local_port_start    = 22
+    local_port_end      = 22
+    external_port_start = 2222
+    external_port_end   = 2222
+  }
+}`,
+				ExpectError: regexp.MustCompile("simulated port forwarding failure"),
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failPortForwardingCreate = false
+					f.mu.Unlock()
+				},
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active        = true
+  ddns_active        = true
+  ddns_provider_name = "DynDNS"
+  ddns_username      = "user"
+  ddns_password      = "A"
+}`,
+				Check: func(_ *terraform.State) error {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					if f.ddnsPassword != "A" {
+						return fmt.Errorf("reverting the configuration did not write A: %q", f.ddnsPassword)
+					}
+					if n := f.eventCountLocked("ddns_put"); n != 3 {
+						return fmt.Errorf("ddns_put = %d, want A, B, then A", n)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// TestUnreachedListIsNotAdoptedDuringRecovery covers an existing object whose
+// key matches a newly configured block when an earlier section fails. The
+// apply never reached the list, so recovery must not take ownership; removing
+// the block on retry must not delete the object.
+func TestUnreachedListIsNotAdoptedDuringRecovery(t *testing.T) {
+	f := newRulesFake()
+	f.portForwards = []synclayer.PortForwardingRule{{
+		ID: 1, Active: true, ServiceType: "unmanaged", IPAddress: "192.168.0.10",
+		Protocol: "tcp", LocalPort: synclayer.PortRange{Start: 22, End: 22},
+		ExternalPort: synclayer.PortRange{Start: 2222, End: 2222},
+	}}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+}`,
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failUPnPWrite = true
+					f.mu.Unlock()
+				},
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = false
+  port_forwarding {
+    service_type        = "SSH"
+    ip_address          = "192.168.0.10"
+    protocol            = "tcp"
+    local_port_start    = 22
+    local_port_end      = 22
+    external_port_start = 2222
+    external_port_end   = 2222
+  }
+}`,
+				ExpectError: regexp.MustCompile("simulated UPnP failure"),
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failUPnPWrite = false
+					f.mu.Unlock()
+				},
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = false
+}`,
+				Check: func(_ *terraform.State) error {
+					if len(f.portForwards) != 1 || f.portForwards[0].ServiceType != "unmanaged" {
+						return fmt.Errorf("the unmanaged rule was adopted or deleted: %+v", f.portForwards)
+					}
+					return nil
+				},
+			},
+		},
+	})
 }

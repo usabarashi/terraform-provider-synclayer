@@ -63,8 +63,9 @@ func resourceCreate(ctx context.Context, d *schema.ResourceData, meta interface{
 		restoreLists(d)
 		return diag.FromErr(err)
 	}
-	if err := applySections(ctx, client, d); err != nil {
-		recoverState(ctx, client, d)
+	outcome, err := applySections(ctx, client, d)
+	if err != nil {
+		recoverState(ctx, client, d, outcome)
 		return diag.FromErr(err)
 	}
 	if err := readDevice(ctx, client, d); err != nil {
@@ -96,8 +97,9 @@ func resourceUpdate(ctx context.Context, d *schema.ResourceData, meta interface{
 		restoreState(d)
 		return diag.FromErr(err)
 	}
-	if err := applySections(ctx, client, d); err != nil {
-		recoverState(ctx, client, d)
+	outcome, err := applySections(ctx, client, d)
+	if err != nil {
+		recoverState(ctx, client, d, outcome)
 		return diag.FromErr(err)
 	}
 	if err := readDevice(ctx, client, d); err != nil {
@@ -117,61 +119,69 @@ func resourceDelete(_ context.Context, d *schema.ResourceData, _ interface{}) di
 // attribute the user left out is not mistaken for one the device happens to
 // report: absent attributes keep the device value, and a list holds exactly the
 // entries the configuration names.
-func applySections(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) error {
+type applyOutcome struct {
+	ddnsPasswordWritten bool
+	reconciled          map[string]bool
+}
+
+func applySections(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) (*applyOutcome, error) {
+	outcome := &applyOutcome{reconciled: map[string]bool{}}
 	raw := d.GetRawConfig()
 
 	// WiFi first: it is the section most likely to be reached while a
 	// management-port change is still settling (the port is written last).
-	if err := applyWifi(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying WiFi settings: %w", err)
+	if err := applyWifi(ctx, client, d, raw, outcome.reconciled); err != nil {
+		return outcome, fmt.Errorf("applying WiFi settings: %w", err)
 	}
 	if err := applyLAN(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying LAN settings: %w", err)
+		return outcome, fmt.Errorf("applying LAN settings: %w", err)
 	}
 	if err := applyFirewall(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying firewall settings: %w", err)
+		return outcome, fmt.Errorf("applying firewall settings: %w", err)
 	}
 	if err := applyUPnP(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying UPnP settings: %w", err)
+		return outcome, fmt.Errorf("applying UPnP settings: %w", err)
 	}
-	if err := applyDDNS(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying DDNS settings: %w", err)
+	ddnsPasswordWritten, err := applyDDNS(ctx, client, d, raw)
+	if err != nil {
+		return outcome, fmt.Errorf("applying DDNS settings: %w", err)
 	}
+	outcome.ddnsPasswordWritten = ddnsPasswordWritten
 	if err := applyDMZ(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying DMZ settings: %w", err)
+		return outcome, fmt.Errorf("applying DMZ settings: %w", err)
 	}
 	if err := applyEcoMode(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying eco mode settings: %w", err)
+		return outcome, fmt.Errorf("applying eco mode settings: %w", err)
 	}
 	if err := applyDateTime(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying date and time settings: %w", err)
+		return outcome, fmt.Errorf("applying date and time settings: %w", err)
 	}
-	if err := applyPortForwarding(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying port forwarding rules: %w", err)
+	if err := applyPortForwarding(ctx, client, d, raw, outcome.reconciled); err != nil {
+		return outcome, fmt.Errorf("applying port forwarding rules: %w", err)
 	}
-	if err := applyStaticRoutes(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying static routes: %w", err)
+	if err := applyStaticRoutes(ctx, client, d, raw, outcome.reconciled); err != nil {
+		return outcome, fmt.Errorf("applying static routes: %w", err)
 	}
-	if err := applyStaticRoutesIPv6(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying IPv6 static routes: %w", err)
+	if err := applyStaticRoutesIPv6(ctx, client, d, raw, outcome.reconciled); err != nil {
+		return outcome, fmt.Errorf("applying IPv6 static routes: %w", err)
 	}
-	if err := applyReservedIPs(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying reserved IP addresses: %w", err)
+	if err := applyReservedIPs(ctx, client, d, raw, outcome.reconciled); err != nil {
+		return outcome, fmt.Errorf("applying reserved IP addresses: %w", err)
 	}
-	if err := applyPacketFiltering(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying packet filter rules: %w", err)
+	if err := applyPacketFiltering(ctx, client, d, raw, outcome.reconciled); err != nil {
+		return outcome, fmt.Errorf("applying packet filter rules: %w", err)
 	}
-	if err := applyPortTriggering(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying port triggering rules: %w", err)
+	if err := applyPortTriggering(ctx, client, d, raw, outcome.reconciled); err != nil {
+		return outcome, fmt.Errorf("applying port triggering rules: %w", err)
 	}
 
 	// Network options last: changing the management port restarts the device
 	// web service and drops the connection that is writing it, so every other
 	// write has already landed by then.
 	if err := applyNetworkOptions(ctx, client, d, raw); err != nil {
-		return fmt.Errorf("applying network options: %w", err)
+		return outcome, fmt.Errorf("applying network options: %w", err)
 	}
-	return nil
+	return outcome, nil
 }
 
 func readDevice(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) error {
@@ -301,29 +311,47 @@ func restoreState(d *schema.ResourceData) {
 // recoverState records what the device actually holds after a write fails part
 // way through. If the device cannot be read, the prior lists are restored
 // rather than leaving the planned entries behind as owned.
-func recoverState(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) {
-	mergeForRecovery(d)
+func recoverState(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, outcome *applyOutcome) {
+	mergeForRecovery(d, outcome)
 	if err := readDevice(ctx, client, d); err != nil {
 		restoreLists(d)
 	}
-	// The password is write-only, so a failed apply must not leave the planned
-	// value in state; restoring the prior value makes the next plan retry it.
-	old, _ := d.GetChange("ddns_password")
-	if old == nil {
-		old = ""
+	if outcome == nil || !outcome.ddnsPasswordWritten {
+		// The password is write-only, so an unconfirmed write must not leave the
+		// planned value in state; restoring the prior value makes the next plan
+		// retry it.
+		old, _ := d.GetChange("ddns_password")
+		if old == nil {
+			old = ""
+		}
+		_ = d.Set("ddns_password", old)
 	}
-	_ = d.Set("ddns_password", old)
 }
 
-func mergeForRecovery(d *schema.ResourceData) {
+func mergeForRecovery(d *schema.ResourceData, outcome *applyOutcome) {
+	reconciled := map[string]bool{}
+	if outcome != nil {
+		reconciled = outcome.reconciled
+	}
 	for _, name := range managedListNames {
 		prior := priorItems(d, name)
 		desired := mapsOf(d.Get(name))
 		merged := make([]interface{}, 0, len(prior)+len(desired))
 		seen := make(map[string]bool, len(prior)+len(desired))
-		for _, item := range append(prior, desired...) {
+		for _, item := range prior {
 			key := listKey(name, item)
 			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			merged = append(merged, item)
+		}
+		for _, item := range desired {
+			key := listKey(name, item)
+			if seen[key] {
+				continue
+			}
+			if !reconciled[recoveryKey(name, key)] {
 				continue
 			}
 			seen[key] = true
@@ -353,5 +381,15 @@ func listKey(name string, block map[string]interface{}) string {
 		return fmt.Sprintf("%s/%d", stringField(block, "band"), intField(block, "index"))
 	default:
 		return fmt.Sprintf("%v", block)
+	}
+}
+
+func recoveryKey(name, key string) string {
+	return name + "\x00" + key
+}
+
+func markReconciled(reconciled map[string]bool, name, key string) {
+	if reconciled != nil {
+		reconciled[recoveryKey(name, key)] = true
 	}
 }

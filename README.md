@@ -128,7 +128,12 @@ types are gone. Take a secure backup of the Terraform state first, then detach
 the old resources **without destroying them**:
 
 ```sh
-(umask 077 && terraform state pull > backup-before-unified-resource.tfstate)
+backup=$(mktemp) || exit 1
+terraform state pull > "$backup" && test -s "$backup" || {
+  echo "State backup failed; stopping before state rm" >&2
+  exit 1
+}
+echo "State backed up to $backup"
 terraform state rm synclayer_sxep200w_port_forwarding.ssh
 terraform state rm synclayer_sxep200w_lan.main
 # ...one per old resource address
