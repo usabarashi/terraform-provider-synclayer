@@ -81,3 +81,17 @@ func importStateID(s *terraform.State) (string, error) {
 	}
 	return rs.Primary.ID, nil
 }
+
+func TestReservedIPMacDiffSuppression(t *testing.T) {
+	elem := New().ResourcesMap["synclayer_sxep200w"].Schema["reserved_ip"].Elem.(*schema.Resource)
+	suppress := elem.Schema["mac_address"].DiffSuppressFunc
+	if suppress == nil {
+		t.Fatal("mac_address has no DiffSuppressFunc")
+	}
+	if !suppress("reserved_ip.0.mac_address", "AA:BB:CC:DD:EE:FF", "aa:bb:cc:dd:ee:ff", nil) {
+		t.Fatal("a case-only MAC change should be suppressed")
+	}
+	if suppress("reserved_ip.0.mac_address", "AA:BB:CC:DD:EE:FF", "AA:BB:CC:DD:EE:00", nil) {
+		t.Fatal("a different MAC address must not be suppressed")
+	}
+}

@@ -51,6 +51,9 @@ func readWifi(ctx context.Context, client *synclayer.Client, d *schema.ResourceD
 }
 
 func applyWifiGlobal(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !sectionChanged(d, "wifi_global_wps_active", "wifi_global_mesh_mode", "wifi_global_mesh_backhaul_band") {
+		return nil
+	}
 	if !anyConfigured(raw, "wifi_global_wps_active", "wifi_global_mesh_mode", "wifi_global_mesh_backhaul_band") {
 		return nil
 	}
@@ -103,21 +106,28 @@ func readWifiGlobal(ctx context.Context, client *synclayer.Client, d *schema.Res
 }
 
 func applyWifiRadios(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
-	_, configured, known := rawList(raw, "wifi_radio")
-	if !known || !configured {
-		// An absent list stops managing the radios; it does not switch them
-		// off.
+	if !d.IsNewResource() && !d.HasChange("wifi_radio") {
+		return nil
+	}
+	_, _, known := rawList(raw, "wifi_radio")
+	if !known {
 		return nil
 	}
 
 	blocks := mapsOf(d.Get("wifi_radio"))
+	prior := priorItems(d, "wifi_radio")
+	if len(blocks) == 0 && len(prior) == 0 {
+		return nil
+	}
 	if _, err := collectKeys(blocks, func(block map[string]interface{}) string {
 		return stringField(block, "band")
 	}, "wifi_radio"); err != nil {
 		return err
 	}
+	seen := make(map[string]bool, len(blocks))
 	for i, block := range blocks {
 		bandName := stringField(block, "band")
+		seen[bandName] = true
 		band, err := wifiBandID(bandName)
 		if err != nil {
 			return err
@@ -144,6 +154,27 @@ func applyWifiRadios(ctx context.Context, client *synclayer.Client, d *schema.Re
 		}
 		if err := client.UpdateWifiRadio(ctx, band, *current); err != nil {
 			return err
+		}
+	}
+
+	for _, block := range prior {
+		bandName := stringField(block, "band")
+		if seen[bandName] {
+			continue
+		}
+		band, err := wifiBandID(bandName)
+		if err != nil {
+			return err
+		}
+		current, err := client.GetWifiRadio(ctx, band)
+		if err != nil {
+			return err
+		}
+		if current.Active {
+			current.Active = false
+			if err := client.UpdateWifiRadio(ctx, band, *current); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -180,17 +211,25 @@ func readWifiRadios(ctx context.Context, client *synclayer.Client, d *schema.Res
 const accessControlRuleName = "Unknown Device"
 
 func applyWifiSSIDs(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
-	_, configured, known := rawList(raw, "wifi_ssid")
-	if !known || !configured {
+	if !d.IsNewResource() && !d.HasChange("wifi_ssid") {
+		return nil
+	}
+	_, _, known := rawList(raw, "wifi_ssid")
+	if !known {
 		return nil
 	}
 
 	blocks := mapsOf(d.Get("wifi_ssid"))
+	prior := priorItems(d, "wifi_ssid")
+	if len(blocks) == 0 && len(prior) == 0 {
+		return nil
+	}
 	if _, err := collectKeys(blocks, func(block map[string]interface{}) string {
 		return fmt.Sprintf("%s/%d", stringField(block, "band"), intField(block, "index"))
 	}, "wifi_ssid"); err != nil {
 		return err
 	}
+	seen := make(map[string]bool, len(blocks))
 	for i, block := range blocks {
 		bandName := stringField(block, "band")
 		band, err := wifiBandID(bandName)
@@ -199,8 +238,32 @@ func applyWifiSSIDs(ctx context.Context, client *synclayer.Client, d *schema.Res
 		}
 		index := intField(block, "index")
 		key := fmt.Sprintf("%s/%d", bandName, index)
+		seen[key] = true
 		if err := applyWifiSSID(ctx, client, d, raw, i, band, index, block); err != nil {
 			return fmt.Errorf("SSID %s: %w", key, err)
+		}
+	}
+
+	for _, block := range prior {
+		bandName := stringField(block, "band")
+		index := intField(block, "index")
+		key := fmt.Sprintf("%s/%d", bandName, index)
+		if seen[key] {
+			continue
+		}
+		band, err := wifiBandID(bandName)
+		if err != nil {
+			return err
+		}
+		current, err := client.GetWifiSSID(ctx, band, index)
+		if err != nil {
+			return err
+		}
+		if current != nil && current.Active {
+			current.Active = false
+			if err := client.UpdateWifiSSID(ctx, band, index, *current, ""); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -449,11 +449,7 @@ func TestWifiSSIDPartialUpdate(t *testing.T) {
 			"synclayer": func() (*schema.Provider, error) { return New(), nil },
 		},
 		CheckDestroy: func(_ *terraform.State) error {
-			// Destroying the device resource leaves the SSID alone.
-			_, gotPassword, _, gotActive, _ := f.state()
-			if !gotActive {
-				return fmt.Errorf("the SSID was disabled by destroy")
-			}
+			_, gotPassword, _, _, _ := f.state()
 			if gotPassword != "stored-psk" {
 				return fmt.Errorf("PSK changed on destroy: %q", gotPassword)
 			}
@@ -499,28 +495,12 @@ resource "synclayer_sxep200w" "t" {
 				Check: checkState("second", true, true, 70),
 			},
 			{
-				// A slot that is no longer listed stops being managed; it is not
-				// disabled or deleted.
+				// A slot removed from the configuration is disabled; its PSK is
+				// kept.
 				Config: `
 resource "synclayer_sxep200w" "t" {
 }`,
-				Check: resource.ComposeTestCheckFunc(
-					checkState("second", true, true, 70),
-					func(_ *terraform.State) error {
-						f.mu.Lock()
-						defer f.mu.Unlock()
-						n := 0
-						for _, e := range f.events {
-							if strings.HasPrefix(e, "ssid_put:") {
-								n++
-							}
-						}
-						if n != 3 {
-							return fmt.Errorf("removing the block wrote the SSID: ssid_put = %d", n)
-						}
-						return nil
-					},
-				),
+				Check: checkState("second", true, false, 70),
 			},
 		},
 	})
@@ -755,6 +735,56 @@ resource "synclayer_sxep200w" "t" {
 					checkAccessControl(false, false, "AA:BB:CC:DD:EE:01"),
 					checkOrder(false),
 				),
+			},
+		},
+	})
+}
+
+func TestWifiRadioRemovalDisablesSlot(t *testing.T) {
+	f := newWifiFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  wifi_radio {
+    band   = "2.4g"
+    active = true
+  }
+}`,
+				Check: func(_ *terraform.State) error {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					if !f.radioActive {
+						return fmt.Errorf("radio was not enabled")
+					}
+					return nil
+				},
+			},
+			{
+				// A band removed from the configuration is turned off; the
+				// slot itself cannot be deleted.
+				Config: `
+resource "synclayer_sxep200w" "t" {
+}`,
+				Check: func(_ *terraform.State) error {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					if f.radioActive {
+						return fmt.Errorf("the removed radio is still active")
+					}
+					return nil
+				},
 			},
 		},
 	})

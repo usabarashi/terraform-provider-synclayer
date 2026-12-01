@@ -30,11 +30,12 @@ type rulesFake struct {
 	tokenSeq int
 	nextID   int
 
-	portForwards []synclayer.PortForwardingRule
-	routes       []synclayer.StaticRoute
-	reservations []synclayer.ReservedIP
-	upnp         synclayer.UPnP
-	ddns         synclayer.DDNS
+	portForwards            []synclayer.PortForwardingRule
+	routes                  []synclayer.StaticRoute
+	reservations            []synclayer.ReservedIP
+	upnp                    synclayer.UPnP
+	failReservationDeleteID int
+	ddns                    synclayer.DDNS
 
 	events []string
 }
@@ -285,6 +286,10 @@ func (f *rulesFake) handler() http.Handler {
 			f.events = append(f.events, "reservation_update")
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		case http.MethodDelete:
+			if id == f.failReservationDeleteID {
+				http.Error(w, `{"error":{"code":500,"type":"internal_error","message":"simulated delete failure"}}`, http.StatusInternalServerError)
+				return
+			}
 			kept := make([]synclayer.ReservedIP, 0, len(f.reservations))
 			for _, rule := range f.reservations {
 				if rule.ID != id {
@@ -977,4 +982,196 @@ resource "synclayer_sxep200w" "t" {
 	if len(f.reservations) != 2 {
 		t.Errorf("the unmanaged reservations were changed: %+v", f.reservations)
 	}
+}
+
+// TestFailedDeleteKeepsTheRemainingReservation covers recovery after a partial
+// delete: an entry that is still on the device must stay in state, while the
+// entry that was deleted must not.
+func TestFailedDeleteKeepsTheRemainingReservation(t *testing.T) {
+	f := newRulesFake()
+	f.failReservationDeleteID = 101
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		CheckDestroy: func(s *terraform.State) error {
+			rs, ok := s.RootModule().Resources["synclayer_sxep200w.t"]
+			if !ok {
+				return fmt.Errorf("the failed delete left no resource in state")
+			}
+			if got := rs.Primary.Attributes["reserved_ip.#"]; got != "1" {
+				return fmt.Errorf("state tracks %s reservations, want 1", got)
+			}
+			if got := rs.Primary.Attributes["reserved_ip.0.mac_address"]; got != "AA:BB:CC:DD:EE:02" {
+				return fmt.Errorf("state tracks MAC %q, want the reservation still on the device", got)
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  reserved_ip {
+    mac_address = "AA:BB:CC:DD:EE:01"
+    ip_address  = "192.168.0.20"
+  }
+  reserved_ip {
+    mac_address = "AA:BB:CC:DD:EE:02"
+    ip_address  = "192.168.0.21"
+  }
+}`,
+			},
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+}`,
+				ExpectError: regexp.MustCompile("simulated delete failure"),
+			},
+		},
+	})
+}
+
+func TestUnchangedListEntriesAreNotRewritten(t *testing.T) {
+	f := newRulesFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	const lists = `
+  port_forwarding {
+    service_type        = "SSH"
+    ip_address          = "192.168.0.10"
+    protocol            = "tcp"
+    local_port_start    = 22
+    local_port_end      = 22
+    external_port_start = 2222
+    external_port_end   = 2222
+  }
+  reserved_ip {
+    mac_address = "AA:BB:CC:DD:EE:FF"
+    ip_address  = "192.168.0.20"
+  }
+`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+` + lists + `}`,
+			},
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = false
+` + lists + `}`,
+				Check: func(_ *terraform.State) error {
+					if n := f.eventCount("pf_update"); n != 0 {
+						return fmt.Errorf("the unchanged port forwarding rule was rewritten: pf_update = %d", n)
+					}
+					if n := f.eventCount("reservation_update"); n != 0 {
+						return fmt.Errorf("the unchanged reservation was rewritten: reservation_update = %d", n)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+func TestReservedIPMacCaseDoesNotDrift(t *testing.T) {
+	f := newRulesFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  reserved_ip {
+    mac_address = "AA:BB:CC:DD:EE:FF"
+    ip_address  = "192.168.0.20"
+  }
+}`,
+			},
+			{
+				// The device may report a different case; a case-only change
+				// must not produce a diff.
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  reserved_ip {
+    mac_address = "aa:bb:cc:dd:ee:ff"
+    ip_address  = "192.168.0.20"
+  }
+}`,
+				Check: func(_ *terraform.State) error {
+					if n := f.eventCount("reservation_update"); n != 0 {
+						return fmt.Errorf("a case-only MAC change was written: reservation_update = %d", n)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+func TestImportNormalizesID(t *testing.T) {
+	f := newRulesFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  upnp_active = true
+}`,
+			},
+			{
+				ResourceName:      "synclayer_sxep200w.t",
+				ImportState:       true,
+				ImportStateId:     "external-id",
+				ImportStateVerify: false,
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if len(states) != 1 {
+						return fmt.Errorf("imported %d states, want 1", len(states))
+					}
+					if states[0].ID != srv.URL {
+						return fmt.Errorf("imported id = %q, want the device base URL %q", states[0].ID, srv.URL)
+					}
+					return nil
+				},
+			},
+		},
+	})
 }

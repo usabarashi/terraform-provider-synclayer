@@ -63,14 +63,14 @@ terraform {
   required_providers {
     synclayer = {
       source  = "app.terraform.io/usabarashi/synclayer"
-      version = "~> 0.1.0"
+      version = "~> 0.2.0"
     }
   }
 }
 ```
 
 Pinning the `version` constraint prevents unintended upgrades, which matters while
-the provider is pre-1.0. `~> 0.1.0` allows only `0.1.x`.
+the provider is pre-1.0. `~> 0.2.0` allows only `0.2.x`.
 
 ### Build Pipeline
 
@@ -79,7 +79,7 @@ runs on a pushed `v*` tag, first runs the test workflow, then produces signed
 multi-platform binaries that HCP Terraform can consume.
 
 > Use only stable `vX.Y.Z` tags. The push action parses checksum entries with a
-> strict `X.Y.Z` version regex, so a prerelease tag (e.g. `v0.1.0-rc1`) would build
+> strict `X.Y.Z` version regex, so a prerelease tag (e.g. `v0.2.0-rc1`) would build
 > GoReleaser artifacts but fail to upload to the registry.
 
 **GoReleaser** ([`.goreleaser.yml`](../.goreleaser.yml)) generates:
@@ -135,7 +135,7 @@ action:
    it on first upload).
 2. Register the **public** key of your GPG signing key with the organization; the
    `GPG_KEY_ID` must match it.
-3. Push a tag (`git tag v0.1.0 && git push origin v0.1.0`) to trigger the release.
+3. Push a tag (`git tag v0.2.0 && git push origin v0.2.0`) to trigger the release.
 
 ## 2. Agent Mode
 
@@ -182,7 +182,7 @@ The agent only needs:
 ## End-to-End Flow
 
 ```
-1. Developer pushes a tag (e.g. v0.1.0) to GitHub
+1. Developer pushes a tag (e.g. v0.2.0) to GitHub
 2. GitHub Actions:
    a. Runs the test workflow
    b. GoReleaser builds binaries for all platforms

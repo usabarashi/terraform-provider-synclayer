@@ -72,6 +72,11 @@ func portForwardKeyOfRule(rule synclayer.PortForwardingRule) string {
 	}.String()
 }
 
+func portForwardingRuleEqual(a, b synclayer.PortForwardingRule) bool {
+	return a.Active == b.Active && a.ServiceType == b.ServiceType && a.IPAddress == b.IPAddress &&
+		a.Protocol == b.Protocol && a.LocalPort == b.LocalPort && a.ExternalPort == b.ExternalPort
+}
+
 func portForwardingRule(block map[string]interface{}, current *synclayer.PortForwardingRule) synclayer.PortForwardingRule {
 	rule := synclayer.PortForwardingRule{
 		Active:      true,
@@ -95,6 +100,9 @@ func portForwardingRule(block map[string]interface{}, current *synclayer.PortFor
 }
 
 func applyPortForwarding(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !d.IsNewResource() && !d.HasChange("port_forwarding") {
+		return nil
+	}
 	_, _, known := rawList(raw, "port_forwarding")
 	if !known {
 		return nil
@@ -137,6 +145,9 @@ func applyPortForwarding(ctx context.Context, client *synclayer.Client, d *schem
 		}
 
 		if found {
+			if portForwardingRuleEqual(existing, rule) {
+				continue
+			}
 			if err := client.UpdatePortForwarding(ctx, existing.ID, rule); err != nil {
 				return err
 			}
@@ -257,6 +268,9 @@ func staticRouteFrom(block map[string]interface{}, elem cty.Value, current *sync
 }
 
 func applyStaticRoutes(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !d.IsNewResource() && !d.HasChange("static_route") {
+		return nil
+	}
 	_, _, known := rawList(raw, "static_route")
 	if !known {
 		return nil
@@ -421,6 +435,9 @@ func staticRouteIPv6From(block map[string]interface{}, elem cty.Value, current *
 }
 
 func applyStaticRoutesIPv6(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !d.IsNewResource() && !d.HasChange("static_route_ipv6") {
+		return nil
+	}
 	_, _, known := rawList(raw, "static_route_ipv6")
 	if !known {
 		return nil
@@ -533,7 +550,14 @@ func reservedIPKey(rule synclayer.ReservedIP) string {
 	return strings.ToUpper(rule.MacAddress)
 }
 
+func reservedIPEqual(a, b synclayer.ReservedIP) bool {
+	return strings.EqualFold(a.MacAddress, b.MacAddress) && a.IPAddress == b.IPAddress && a.DeviceName == b.DeviceName
+}
+
 func applyReservedIPs(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !d.IsNewResource() && !d.HasChange("reserved_ip") {
+		return nil
+	}
 	_, _, known := rawList(raw, "reserved_ip")
 	if !known {
 		return nil
@@ -571,6 +595,9 @@ func applyReservedIPs(ctx context.Context, client *synclayer.Client, d *schema.R
 			rule.ID = existing.ID
 			if set, _ := attrConfigured(rawElement(raw, "reserved_ip", i), "device_name"); !set {
 				rule.DeviceName = existing.DeviceName
+			}
+			if reservedIPEqual(existing, rule) {
+				continue
 			}
 			if err := client.UpdateReservedIP(ctx, existing.ID, rule); err != nil {
 				return err
@@ -630,6 +657,12 @@ func packetFilterKeyOf(block map[string]interface{}) string {
 	return fmt.Sprintf("%s/%d", stringField(block, "family"), intField(block, "priority"))
 }
 
+func accessControlRuleEqual(a, b synclayer.AccessControlRule) bool {
+	return a.Index == b.Index && a.Active == b.Active && a.FilterType == b.FilterType &&
+		a.Target == b.Target && a.Protocol == b.Protocol && a.ICMPType == b.ICMPType &&
+		a.Description == b.Description && a.Src == b.Src && a.Dest == b.Dest
+}
+
 func packetFilterFrom(block map[string]interface{}, elem cty.Value, current *synclayer.AccessControlRule) synclayer.AccessControlRule {
 	rule := synclayer.AccessControlRule{
 		// A rule the device holds is always active; it has no disabled state.
@@ -683,6 +716,9 @@ func packetFilterFrom(block map[string]interface{}, elem cty.Value, current *syn
 }
 
 func applyPacketFiltering(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !d.IsNewResource() && !d.HasChange("packet_filtering") {
+		return nil
+	}
 	_, _, known := rawList(raw, "packet_filtering")
 	if !known {
 		return nil
@@ -735,6 +771,9 @@ func applyPacketFiltering(ctx context.Context, client *synclayer.Client, d *sche
 
 		rule := packetFilterFrom(block, rawElement(raw, "packet_filtering", i), current)
 		if current != nil {
+			if accessControlRuleEqual(*current, rule) {
+				continue
+			}
 			if err := client.UpdateAccessControlRule(ctx, family, priority, rule); err != nil {
 				return err
 			}
@@ -837,6 +876,9 @@ func portTriggeringFrom(block map[string]interface{}, elem cty.Value, current *s
 }
 
 func applyPortTriggering(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !d.IsNewResource() && !d.HasChange("port_triggering") {
+		return nil
+	}
 	_, _, known := rawList(raw, "port_triggering")
 	if !known {
 		return nil
@@ -876,6 +918,9 @@ func applyPortTriggering(ctx context.Context, client *synclayer.Client, d *schem
 
 		if existing, found := byKey[key]; found {
 			rule := portTriggeringFrom(block, elem, &existing)
+			if rule == existing {
+				continue
+			}
 			if err := client.UpdatePortTriggeringRule(ctx, existing.ID, rule); err != nil {
 				return err
 			}

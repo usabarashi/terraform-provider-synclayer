@@ -23,6 +23,9 @@ func setValues(d *schema.ResourceData, values map[string]interface{}) error {
 }
 
 func applyLAN(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !sectionChanged(d, "lan_dhcp_active", "lan_dhcp_start_ip", "lan_dhcp_end_ip", "lan_dhcp_lease_time", "lan_dhcp_wins_server", "lan_dhcp_assignment") {
+		return nil
+	}
 	if !anyConfigured(raw,
 		"lan_dhcp_active", "lan_dhcp_start_ip", "lan_dhcp_end_ip",
 		"lan_dhcp_lease_time", "lan_dhcp_wins_server", "lan_dhcp_assignment") {
@@ -79,6 +82,9 @@ func readLAN(ctx context.Context, client *synclayer.Client, d *schema.ResourceDa
 }
 
 func applyNetworkOptions(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !sectionChanged(d, "network_option_wan_icmpv4_blocking", "network_option_wan_icmpv6_blocking", "network_option_ipsec_passthrough", "network_option_pptp_passthrough", "network_option_l2tp_passthrough", "network_option_nat_tcp_timer", "network_option_nat_udp_timer", "network_option_remote_access_enabled", "network_option_secure_access_enabled", "network_option_management_port", "network_option_multicast", "network_option_alg_enabled") {
+		return nil
+	}
 	optionNames := []string{
 		"network_option_wan_icmpv4_blocking", "network_option_wan_icmpv6_blocking",
 		"network_option_ipsec_passthrough", "network_option_pptp_passthrough",
@@ -233,6 +239,9 @@ func algServiceCodes(entries []synclayer.ALGEntry) []string {
 }
 
 func applyFirewall(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !sectionChanged(d, "firewall_ipv4_active", "firewall_ipv4_level", "firewall_ipv4_block_fragmented_ip_packets", "firewall_ipv4_block_port_scan_detection", "firewall_ipv4_block_ip_flood", "firewall_ipv4_block_ip_spoofing", "firewall_ipv6_active") {
+		return nil
+	}
 	if !anyConfigured(raw,
 		"firewall_ipv4_active", "firewall_ipv4_level",
 		"firewall_ipv4_block_fragmented_ip_packets", "firewall_ipv4_block_port_scan_detection",
@@ -288,6 +297,9 @@ func readFirewall(ctx context.Context, client *synclayer.Client, d *schema.Resou
 }
 
 func applyUPnP(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !sectionChanged(d, "upnp_active", "upnp_interval", "upnp_ttl") {
+		return nil
+	}
 	if !anyConfigured(raw, "upnp_active", "upnp_interval", "upnp_ttl") {
 		return nil
 	}
@@ -324,6 +336,9 @@ func readUPnP(ctx context.Context, client *synclayer.Client, d *schema.ResourceD
 }
 
 func applyDDNS(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !sectionChanged(d, "ddns_active", "ddns_provider_name", "ddns_username", "ddns_password", "ddns_token", "ddns_hostname", "ddns_url") {
+		return nil
+	}
 	if !anyConfigured(raw, "ddns_active", "ddns_provider_name", "ddns_username",
 		"ddns_password", "ddns_token", "ddns_hostname", "ddns_url") {
 		return nil
@@ -432,6 +447,9 @@ func ddnsProviderNames(ddns *synclayer.DDNS) string {
 }
 
 func applyDMZ(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !sectionChanged(d, "dmz_active", "dmz_destination", "dmz_subnet") {
+		return nil
+	}
 	if !anyConfigured(raw, "dmz_active", "dmz_destination", "dmz_subnet") {
 		return nil
 	}
@@ -486,6 +504,9 @@ func readDMZ(ctx context.Context, client *synclayer.Client, d *schema.ResourceDa
 }
 
 func applyEcoMode(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !sectionChanged(d, "eco_mode_active", "eco_mode_type", "eco_mode_schedule_enabled", "eco_mode_start_time", "eco_mode_end_time") {
+		return nil
+	}
 	if !anyConfigured(raw, "eco_mode_active", "eco_mode_type", "eco_mode_schedule_enabled",
 		"eco_mode_start_time", "eco_mode_end_time") {
 		return nil
@@ -560,6 +581,9 @@ func readEcoMode(ctx context.Context, client *synclayer.Client, d *schema.Resour
 }
 
 func applyDateTime(ctx context.Context, client *synclayer.Client, d *schema.ResourceData, raw cty.Value) error {
+	if !sectionChanged(d, "datetime_ntp_active", "datetime_ntp_servers", "datetime_time_zone", "datetime_daylight_saving_active", "datetime_daylight_saving_start", "datetime_daylight_saving_end") {
+		return nil
+	}
 	if !anyConfigured(raw, "datetime_ntp_active", "datetime_ntp_servers", "datetime_time_zone",
 		"datetime_daylight_saving_active", "datetime_daylight_saving_start", "datetime_daylight_saving_end") {
 		return nil

@@ -8,7 +8,7 @@ managed as code through one Terraform resource.
 
 > **Status: pre-1.0 / experimental.** Interfaces and resource schemas may change
 > without notice, and the provider has not yet been validated against many
-> firmware revisions. Pin the version (`~> 0.1.0`) and try it on a non-critical
+> firmware revisions. Pin the version (`~> 0.2.0`) and try it on a non-critical
 > device first.
 
 > The provider authenticates against the same endpoint the web UI uses. Field
@@ -78,8 +78,7 @@ Configure only what you want to manage: an unconfigured attribute keeps the
 value the device reports. Entries a list no longer names are removed from the
 device, while entries it never named (rules created in the web UI, the factory
 packet filter rules) are left untouched. WiFi radio and SSID blocks are fixed
-slots: removing one stops managing it and leaves the slot as it is, so set
-`active = false` before removing the block if you want to disable it.
+slots: removing one disables the slot; it cannot be deleted.
 Destroying the resource removes it from state and leaves the device as it is.
 
 ## Data sources

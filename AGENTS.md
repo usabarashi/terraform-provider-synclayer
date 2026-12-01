@@ -31,7 +31,7 @@ When adding support for another product, follow the same pattern:
   a write replays the object the device reports.
 - Lists are `Optional` nested blocks whose entries the resource owns. Removing an
   entry deletes the device object; WiFi radios and SSID slots cannot be deleted,
-  so removing one only stops managing it. Entries never listed are untouched.
+  so removing one disables it. Entries never listed are untouched.
 - For `packet_filtering`, an occupied `(family, priority)` key is refused
   unless this resource tracks it in state. If a rule is replaced out of band at
   a tracked key, the provider treats the replacement as an edit. For the other

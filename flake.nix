@@ -46,7 +46,7 @@
       packages = forAllSystems ({ pkgs }: {
         default = pkgs.buildGoModule {
           pname = "terraform-provider-synclayer";
-          version = "0.1.0";
+          version = "0.2.0";
           src = ./.;
           vendorHash = "sha256-UCLOvJqLuyIXuGuX0913YtPvo1HthxN4wm0tRqjKRfg=";
           subPackages = [ "./cmd/provider" ];

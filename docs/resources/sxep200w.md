@@ -74,8 +74,7 @@ variable "wifi_password" {
   (rules created in the web UI, the device's factory packet filter rules) are
   left untouched.
 - **WiFi radios and SSID slots** cannot be created or deleted. Removing one from
-  the configuration stops managing it and leaves the device's slot as it is.
-  Set the slot's `active = false` before removing the block to disable it.
+  the configuration disables it.
 - **Destroying the resource** removes it from Terraform state and does not
   change the device. A whole-device resource has no neutral value to write
   back, and resetting settings on destroy is not something a single

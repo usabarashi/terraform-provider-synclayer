@@ -50,7 +50,7 @@ func computedString(description string) *schema.Schema {
 
 // managedList builds an Optional list that is exactly the set of entries the
 // configuration names. Removing a block therefore removes the device object it
-// describes (or stops managing a fixed slot). Entries the configuration never
+// describes (or disables a fixed slot). Entries the configuration never
 // named are not touched.
 func managedList(description string, elem *schema.Resource) *schema.Schema {
 	return &schema.Schema{
@@ -262,7 +262,7 @@ func deviceSchema() map[string]*schema.Schema {
 		"datetime_daylight_saving_end":    optString("End of daylight saving, in the format the device expects."),
 
 		"wifi_radio": managedList(
-			"Radio settings of a WiFi band. Entries are matched by `band`; a band that is no longer listed keeps its settings.",
+			"Radio settings of a WiFi band. Entries are matched by `band`; a band that is no longer listed is turned off.",
 			&schema.Resource{Schema: map[string]*schema.Schema{
 				"band": {
 					Type:         schema.TypeString,
@@ -281,7 +281,7 @@ func deviceSchema() map[string]*schema.Schema {
 		"wifi_ssid": managedList(
 			"WiFi network (SSID) on a band. Entries are matched by `band` and `index`. "+
 				"Only the primary (0) and secondary (1) slots are manageable; a slot that "+
-				"is no longer listed keeps its settings.",
+				"is no longer listed is disabled.",
 			&schema.Resource{Schema: map[string]*schema.Schema{
 				"band": {
 					Type:         schema.TypeString,
@@ -470,7 +470,10 @@ func deviceSchema() map[string]*schema.Schema {
 					Type:         schema.TypeString,
 					Required:     true,
 					ValidateFunc: validation.StringMatch(macAddressRegexp, "must be a MAC address such as AA:BB:CC:DD:EE:FF"),
-					Description:  "MAC address of the client.",
+					DiffSuppressFunc: func(_, old, new string, _ *schema.ResourceData) bool {
+						return strings.EqualFold(old, new)
+					},
+					Description: "MAC address of the client.",
 				},
 				"ip_address": {
 					Type:         schema.TypeString,

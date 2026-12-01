@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
@@ -26,7 +27,7 @@ func NewResource() *schema.Resource {
 			"`port_triggering`) are entries this resource owns. Removing an entry " +
 			"removes the device object it describes, while objects that were never " +
 			"listed are left untouched. WiFi radios and SSID slots cannot be deleted, " +
-			"so removing one only stops managing it.\n\n" +
+			"so removing one disables it.\n\n" +
 			"Destroying the resource removes it from Terraform state and does not " +
 			"change the device: a whole-device resource has no neutral value to write " +
 			"back, and resetting settings on destroy is not something a single " +
@@ -78,6 +79,7 @@ func resourceRead(ctx context.Context, d *schema.ResourceData, meta interface{})
 		return diags
 	}
 
+	d.SetId(client.BaseURL())
 	if err := readDevice(ctx, client, d); err != nil {
 		return diag.FromErr(err)
 	}
@@ -91,7 +93,7 @@ func resourceUpdate(ctx context.Context, d *schema.ResourceData, meta interface{
 	}
 
 	if err := preflightSections(ctx, client, d); err != nil {
-		restoreLists(d)
+		restoreState(d)
 		return diag.FromErr(err)
 	}
 	if err := applySections(ctx, client, d); err != nil {
@@ -283,11 +285,66 @@ func restoreLists(d *schema.ResourceData) {
 	}
 }
 
+// restoreState puts every managed attribute back to its prior value. It is used
+// when preflight refuses an update: no write ran, so none of the planned values
+// may be recorded as applied.
+func restoreState(d *schema.ResourceData) {
+	for name := range deviceSchema() {
+		old, _ := d.GetChange(name)
+		if old == nil {
+			continue
+		}
+		_ = d.Set(name, old)
+	}
+}
+
 // recoverState records what the device actually holds after a write fails part
 // way through. If the device cannot be read, the prior lists are restored
 // rather than leaving the planned entries behind as owned.
 func recoverState(ctx context.Context, client *synclayer.Client, d *schema.ResourceData) {
+	mergeForRecovery(d)
 	if err := readDevice(ctx, client, d); err != nil {
 		restoreLists(d)
+	}
+}
+
+func mergeForRecovery(d *schema.ResourceData) {
+	for _, name := range managedListNames {
+		prior := priorItems(d, name)
+		desired := mapsOf(d.Get(name))
+		merged := make([]interface{}, 0, len(prior)+len(desired))
+		seen := make(map[string]bool, len(prior)+len(desired))
+		for _, item := range append(prior, desired...) {
+			key := listKey(name, item)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			merged = append(merged, item)
+		}
+		_ = d.Set(name, merged)
+	}
+}
+
+func listKey(name string, block map[string]interface{}) string {
+	switch name {
+	case "port_forwarding":
+		return portForwardKeyOf(block).String()
+	case "static_route":
+		return staticRouteKeyOf(block)
+	case "static_route_ipv6":
+		return staticRouteIPv6KeyOf(block)
+	case "reserved_ip":
+		return reservedIPKeyOf(block)
+	case "packet_filtering":
+		return packetFilterKeyOf(block)
+	case "port_triggering":
+		return portTriggeringKeyOf(portTriggeringFrom(block, cty.NullVal(cty.EmptyObject), nil))
+	case "wifi_radio":
+		return stringField(block, "band")
+	case "wifi_ssid":
+		return fmt.Sprintf("%s/%d", stringField(block, "band"), intField(block, "index"))
+	default:
+		return fmt.Sprintf("%v", block)
 	}
 }

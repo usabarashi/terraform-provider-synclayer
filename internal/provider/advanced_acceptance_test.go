@@ -1107,3 +1107,53 @@ resource "synclayer_sxep200w" "t" {
 		t.Errorf("the route was written before the ALG check: route6_create = %d", n)
 	}
 }
+
+// TestUnchangedSectionIsNotWritten covers the management-port hazard: the port
+// is declared, but changing another section must not rewrite it (writing it
+// restarts the web service).
+func TestUnchangedSectionIsNotWritten(t *testing.T) {
+	f := newAdvancedFake()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  network_option_management_port = 8081
+  upnp_active                    = true
+}`,
+				Check: func(_ *terraform.State) error {
+					if n := f.eventCount("options_put"); n != 1 {
+						return fmt.Errorf("options_put = %d after the first apply, want 1", n)
+					}
+					return nil
+				},
+			},
+			{
+				Config: `
+resource "synclayer_sxep200w" "t" {
+  network_option_management_port = 8081
+  upnp_active                    = false
+}`,
+				Check: func(_ *terraform.State) error {
+					if n := f.eventCount("options_put"); n != 1 {
+						return fmt.Errorf("the unchanged network options were written: options_put = %d", n)
+					}
+					if f.upnp.Active {
+						return fmt.Errorf("the UPnP change was not applied")
+					}
+					return nil
+				},
+			},
+		},
+	})
+}

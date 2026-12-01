@@ -94,11 +94,3 @@ func configureProvider(ctx context.Context, d *schema.ResourceData) (interface{}
 
 	return client, nil
 }
-
-func clientFromMeta(meta interface{}) (*synclayer.Client, diag.Diagnostics) {
-	client, ok := meta.(*synclayer.Client)
-	if !ok || client == nil {
-		return nil, diag.Errorf("provider is not configured; ensure the provider block is present and valid")
-	}
-	return client, nil
-}
