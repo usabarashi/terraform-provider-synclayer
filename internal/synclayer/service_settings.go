@@ -10,8 +10,6 @@ import (
 // Network options, ALG and UPnP (the web UI's Advanced > Network and UPnP
 // pages) plus the firewall settings that share the Network page.
 
-// RemoteAccess is the remote (or secure) management block of NetworkOption.
-//
 // The device keeps a single port for both blocks: verified on VER-01.06.05-EA
 // that writing remoteAccess.port changes the port secureAccess reports as well,
 // so only one of them can be owned by a caller.

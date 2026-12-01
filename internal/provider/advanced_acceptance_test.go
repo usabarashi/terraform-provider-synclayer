@@ -65,7 +65,6 @@ type advancedFake struct {
 	ecoNeverApplies bool
 	date            synclayer.DateTime
 
-	// events records the writes the fake accepted, in order.
 	events []string
 }
 

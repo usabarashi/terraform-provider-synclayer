@@ -12,7 +12,6 @@ import (
 
 const ResourceTypeName = "synclayer_sxep200w"
 
-// NewResource returns the resource that manages an SXEP200W gateway.
 func NewResource() *schema.Resource {
 	return &schema.Resource{
 		Description: "Manages a SyncLayer SXEP200W gateway as a single resource.\n\n" +

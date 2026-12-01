@@ -10,8 +10,7 @@ import (
 )
 
 // attrConfigured reports whether an attribute is explicitly set (non-null and
-// known) in the raw configuration. It makes no assumption about the type, so
-// it works for bool, int and string attributes alike.
+// known) in the raw configuration.
 func attrConfigured(raw cty.Value, name string) (configured, known bool) {
 	if !raw.IsKnown() {
 		return false, false

@@ -11,8 +11,6 @@ import (
 	"github.com/usabarashi/terraform-provider-synclayer/internal/synclayer"
 )
 
-// New returns a fully configured Terraform provider.
-//
 // The provider is scoped to the manufacturer (SyncLayer); its resource and data
 // source are namespaced by product ("synclayer_sxep200w" and
 // "synclayer_sxep200w_system").
