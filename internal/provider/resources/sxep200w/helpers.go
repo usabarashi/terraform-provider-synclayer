@@ -143,8 +143,8 @@ func rawString(raw cty.Value, name string) (value string, configured, known bool
 	return v, v != "", true
 }
 
-// sectionChanged reports whether a group of attributes has a planned change.
-// A new resource counts as changed even when every value is the zero value.
+// sectionChanged counts a new resource as changed even when every value is the
+// zero value.
 func sectionChanged(d *schema.ResourceData, names ...string) bool {
 	return d.IsNewResource() || d.HasChanges(names...)
 }

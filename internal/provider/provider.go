@@ -11,9 +11,6 @@ import (
 	"github.com/usabarashi/terraform-provider-synclayer/internal/synclayer"
 )
 
-// The provider is scoped to the manufacturer (SyncLayer); its resource and data
-// source are namespaced by product ("synclayer_sxep200w" and
-// "synclayer_sxep200w_system").
 func New() *schema.Provider {
 	return &schema.Provider{
 		Schema: map[string]*schema.Schema{
