@@ -428,6 +428,8 @@ resource "synclayer_sxep200w" "t" {
 					})
 				},
 				Config: `
+data "synclayer_sxep200w_system" "state_guard" {}
+
 resource "synclayer_sxep200w" "t" {
   packet_filtering {
     family      = "ipv4"

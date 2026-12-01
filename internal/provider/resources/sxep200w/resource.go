@@ -306,6 +306,13 @@ func recoverState(ctx context.Context, client *synclayer.Client, d *schema.Resou
 	if err := readDevice(ctx, client, d); err != nil {
 		restoreLists(d)
 	}
+	// The password is write-only, so a failed apply must not leave the planned
+	// value in state; restoring the prior value makes the next plan retry it.
+	old, _ := d.GetChange("ddns_password")
+	if old == nil {
+		old = ""
+	}
+	_ = d.Set("ddns_password", old)
 }
 
 func mergeForRecovery(d *schema.ResourceData) {

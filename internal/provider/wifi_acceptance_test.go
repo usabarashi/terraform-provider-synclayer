@@ -396,6 +396,18 @@ func (f *wifiFake) handler() http.Handler {
 		}
 	})
 
+	mux.HandleFunc("/api/v1/gateway/about", func(w http.ResponseWriter, r *http.Request) {
+		if !f.auth(w, r) {
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"modelName": "SXEP200W",
+			"serialNo":  "TEST-SERIAL",
+			"hardware":  map[string]any{"version": "1.0"},
+			"software":  map[string]any{"version": "1.0", "buildTime": "2026-01-01T00:00:00Z"},
+		})
+	})
+
 	// Any endpoint this fake does not model answers as an empty device: the
 	// unified resource reads every section, so a test that targets one page
 	// should not have to stub the rest.

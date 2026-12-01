@@ -128,16 +128,19 @@ types are gone. Take a secure backup of the Terraform state first, then detach
 the old resources **without destroying them**:
 
 ```sh
-terraform state pull > backup-before-unified-resource.tfstate
+(umask 077 && terraform state pull > backup-before-unified-resource.tfstate)
 terraform state rm synclayer_sxep200w_port_forwarding.ssh
 terraform state rm synclayer_sxep200w_lan.main
 # ...one per old resource address
 ```
 
 Replace the old resource blocks with one `synclayer_sxep200w` resource and
-import it:
+update the provider constraint to `~> 0.2.0`. A `~> 0.1.0` pin still selects the
+old provider, which does not know this resource. Load the new provider before
+importing:
 
 ```sh
+terraform init -upgrade
 terraform import synclayer_sxep200w.gateway sxep200w
 ```
 

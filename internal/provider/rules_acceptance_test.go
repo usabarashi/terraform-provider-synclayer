@@ -34,8 +34,10 @@ type rulesFake struct {
 	routes                  []synclayer.StaticRoute
 	reservations            []synclayer.ReservedIP
 	upnp                    synclayer.UPnP
+	failUPnPWrite           bool
 	failReservationDeleteID int
 	ddns                    synclayer.DDNS
+	ddnsPassword            string
 
 	events []string
 }
@@ -314,6 +316,10 @@ func (f *rulesFake) handler() http.Handler {
 		case http.MethodGet:
 			_ = json.NewEncoder(w).Encode(f.upnp)
 		case http.MethodPut:
+			if f.failUPnPWrite {
+				http.Error(w, `{"error":{"code":500,"type":"internal_error","message":"simulated UPnP failure"}}`, http.StatusInternalServerError)
+				return
+			}
 			if err := json.NewDecoder(r.Body).Decode(&f.upnp); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -343,10 +349,31 @@ func (f *rulesFake) handler() http.Handler {
 			f.ddns.Active = body.Active
 			f.ddns.Configuration = body.Configuration
 			f.ddns.Result = body.Result
+			if body.Configuration.Password != "" {
+				plain, err := synclayer.DecodeDDNSPassword(f.token, body.Configuration.Password)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				f.ddnsPassword = plain
+			}
+			f.events = append(f.events, "ddns_put")
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
+	})
+
+	mux.HandleFunc("/api/v1/gateway/about", func(w http.ResponseWriter, r *http.Request) {
+		if !f.auth(w, r) {
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"modelName": "SXEP200W",
+			"serialNo":  "TEST-SERIAL",
+			"hardware":  map[string]any{"version": "1.0"},
+			"software":  map[string]any{"version": "1.0", "buildTime": "2026-01-01T00:00:00Z"},
+		})
 	})
 
 	// Any endpoint this fake does not model answers as an empty device.
@@ -1174,4 +1201,96 @@ resource "synclayer_sxep200w" "t" {
 			},
 		},
 	})
+}
+
+// TestFailedApplyKeepsDDNSPasswordRetryable covers a write-only value when an
+// earlier section fails: the planned password must not be recorded, or the
+// retry would see no change and never write it.
+func TestFailedApplyKeepsDDNSPasswordRetryable(t *testing.T) {
+	f := newRulesFake()
+	f.ddns = synclayer.DDNS{
+		SupportingProvider: []synclayer.DDNSProvider{
+			{Name: "DynDNS", URL: "https://members.dyndns.org/nic/update"},
+		},
+		Configuration: synclayer.DDNSConfiguration{
+			CurrentProvider: 0,
+			Username:        "user",
+			Hostname:        "host.example.test",
+			URL:             "https://members.dyndns.org/nic/update",
+		},
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+
+	t.Setenv("SYNCLAYER_HOST", srv.URL)
+	t.Setenv("SYNCLAYER_USERNAME", "admin")
+	t.Setenv("SYNCLAYER_PASSWORD", "s3cret")
+
+	step := func(upnp bool, password string) string {
+		return `
+resource "synclayer_sxep200w" "t" {
+  upnp_active        = ` + strconv.FormatBool(upnp) + `
+  ddns_active        = true
+  ddns_provider_name = "DynDNS"
+  ddns_username      = "user"
+  ddns_password      = "` + password + `"
+}`
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProviderFactories: map[string]func() (*schema.Provider, error){
+			"synclayer": func() (*schema.Provider, error) { return New(), nil },
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: step(true, "A"),
+				Check: func(_ *terraform.State) error {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					if f.ddnsPassword != "A" {
+						return fmt.Errorf("DDNS password = %q, want A", f.ddnsPassword)
+					}
+					return nil
+				},
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failUPnPWrite = true
+					f.mu.Unlock()
+				},
+				Config:      step(false, "B"),
+				ExpectError: regexp.MustCompile("simulated UPnP failure"),
+			},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					f.failUPnPWrite = false
+					f.mu.Unlock()
+				},
+				Config: step(false, "B"),
+				Check: func(_ *terraform.State) error {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					if f.ddnsPassword != "B" {
+						return fmt.Errorf("retry did not write the new DDNS password: %q", f.ddnsPassword)
+					}
+					if n := f.eventCountLocked("ddns_put"); n != 2 {
+						return fmt.Errorf("ddns_put = %d, want the initial write and the retry", n)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+func (f *rulesFake) eventCountLocked(name string) int {
+	n := 0
+	for _, e := range f.events {
+		if e == name {
+			n++
+		}
+	}
+	return n
 }

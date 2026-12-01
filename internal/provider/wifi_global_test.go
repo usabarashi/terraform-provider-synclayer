@@ -128,6 +128,8 @@ func TestWifiGlobalPartialFailureKeepsState(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config: `
+data "synclayer_sxep200w_system" "state_guard" {}
+
 resource "synclayer_sxep200w" "t" {
   wifi_global_wps_active = true
   wifi_global_mesh_mode  = 3
